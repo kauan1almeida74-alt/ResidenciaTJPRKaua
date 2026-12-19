@@ -8,6 +8,7 @@
         "@playwright/mcp@0.0.88",
         "--extension",
         "--browser", "chrome",
+        "--profile-dir-name", "Profile 3",
         "--session-name", "Gabinete",
         "--session-color", "blue",
         "--output-dir", ".playwright-mcp",
