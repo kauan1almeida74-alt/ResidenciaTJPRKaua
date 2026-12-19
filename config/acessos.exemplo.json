@@ -9,8 +9,8 @@
     {
       "id": "tjpr-login",
       "nome": "Login TJPR (Intranet)",
-      "url": "COLE_O_LINK_AQUI",
-      "url_alternativa": "https://www.tjpr.jus.br/",
+      "url": "https://www.tjpr.jus.br/",
+      "url_reserva": "COLE_O_LINK_AQUI",
       "tela": "principal"
     },
     {
