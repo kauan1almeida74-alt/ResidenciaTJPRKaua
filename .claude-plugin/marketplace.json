@@ -1,0 +1,11 @@
+{
+  "name": "habilidades",
+  "owner": { "name": "Uso pessoal" },
+  "plugins": [
+    {
+      "name": "rotina",
+      "source": "./plugins/rotina",
+      "description": "Estudos para TRT, advocacia e organização pessoal, com subagentes econômicos."
+    }
+  ]
+}
