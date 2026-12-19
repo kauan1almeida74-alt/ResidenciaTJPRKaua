@@ -10,10 +10,12 @@ from typing import Any
 TELAS = ("principal", "secundaria")
 LIMITE_ID = 60
 LIMITE_NOME = 120
-AVISO_SEM_CONFIG = "config/acessos.local.json não encontrado ou inválido"
+AVISO_SEM_CONFIG = "config/acessos.local.json não encontrado"
+AVISO_CONFIG_INVALIDA = "config/acessos.local.json inválido (confira o JSON)"
+AVISO_CONFIG_ILEGIVEL = "não foi possível ler config/acessos.local.json"
 
 
-def _item_publico(bruto: Any) -> dict[str, str] | None:
+def item_publico(bruto: Any) -> dict[str, str] | None:
     if not isinstance(bruto, dict):
         return None
     ident, nome = bruto.get("id"), bruto.get("nome")
@@ -28,7 +30,7 @@ def _lista_publica(bruta: Any) -> list[dict[str, str]]:
         return []
     itens: list[dict[str, str]] = []
     vistos: set[str] = set()
-    for item in map(_item_publico, bruta):
+    for item in map(item_publico, bruta):
         if item is None or item["id"] in vistos:
             continue
         vistos.add(item["id"])
@@ -38,12 +40,19 @@ def _lista_publica(bruta: Any) -> list[dict[str, str]]:
 
 def etapas_publicas(caminho: Path) -> dict[str, Any]:
     """Etapas da rotina e atalhos prontos para a tela. Sem a configuração local, devolve listas vazias e um aviso."""
+    vazio: dict[str, Any] = {"monitores": 1, "etapas": [], "atalhos": []}
     try:
-        config = json.loads(caminho.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+        texto = caminho.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return {**vazio, "aviso": AVISO_SEM_CONFIG}
+    except (OSError, UnicodeDecodeError):
+        return {**vazio, "aviso": AVISO_CONFIG_ILEGIVEL}
+    try:
+        config = json.loads(texto)
+    except ValueError:
         config = None
     if not isinstance(config, dict):
-        return {"monitores": 1, "etapas": [], "atalhos": [], "aviso": AVISO_SEM_CONFIG}
+        return {**vazio, "aviso": AVISO_CONFIG_INVALIDA}
 
     etapas = _lista_publica(config.get("etapas"))
     resposta: dict[str, Any] = {

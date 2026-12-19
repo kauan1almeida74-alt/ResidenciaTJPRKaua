@@ -1,5 +1,5 @@
 import { descricao } from "../descricoes";
-import { concluidas, type Painel } from "../rotina";
+import { concluidas, ESPERA_LOGIN_S, type Painel } from "../rotina";
 import { nomeTela } from "../telas";
 import type { EstadoEtapa, Item } from "../tipos";
 import { Avisos } from "./Avisos";
@@ -30,16 +30,15 @@ export function Rotina({ etapas, painel, monitores, aoIniciar, aoCancelar, aoLog
         <div className="rotina__titulos">
           <h2 id="titulo-rotina">Rotina de abertura</h2>
           <span className="rotina__resumo" aria-live="polite">
-            Simulação · {concluidas(painel)} de {etapas.length} concluídas · {quando}
+            {concluidas(painel)} de {etapas.length} concluídas · {quando}
           </span>
         </div>
-        {rodando ? (
-          <button type="button" className="botao botao--perigo" onClick={aoCancelar}>Cancelar rotina</button>
-        ) : (
-          <button type="button" className="botao botao--principal" onClick={aoIniciar} disabled={etapas.length === 0}>
+        <div className="rotina__botoes">
+          <button type="button" className="botao botao--principal" onClick={aoIniciar} disabled={rodando || etapas.length === 0}>
             Iniciar rotina
           </button>
-        )}
+          {rodando && <button type="button" className="botao botao--perigo" onClick={aoCancelar}>Cancelar rotina</button>}
+        </div>
       </div>
 
       {etapas.length === 0 ? (
@@ -51,6 +50,7 @@ export function Rotina({ etapas, painel, monitores, aoIniciar, aoCancelar, aoLog
             const { rotulo, simbolo } = ESTADOS[estado];
             const detalhe = descricao(etapa.id).detalhe;
             const nota = painel.notas[i];
+            const minutos = Math.ceil(Math.min(painel.segundos, ESPERA_LOGIN_S) / 60);
             return (
               <li key={etapa.id} className={`passo passo--${estado}`} data-estado={estado}>
                 <div className="passo__trilho">
@@ -65,10 +65,20 @@ export function Rotina({ etapas, painel, monitores, aoIniciar, aoCancelar, aoLog
                     <span aria-hidden="true">·</span>
                     <span>{nomeTela(etapa.tela, monitores)}</span>
                   </span>
-                  {nota && <span className="passo__nota">{nota}</span>}
+                  {nota && <span className="passo__nota" aria-hidden={estado === "login" ? true : undefined}>{nota}</span>}
+                  {estado === "login" && (
+                    <>
+                      <span className="passo__nota">
+                        A Intranet abriu no Chrome. Faça o login e o código de uso único, depois clique em "Já fiz o login".
+                      </span>
+                      <span className="somente-leitor" aria-live="polite" role="status">
+                        Faltam cerca de {minutos} {minutos === 1 ? "minuto" : "minutos"} para o login.
+                      </span>
+                    </>
+                  )}
                   {estado === "login" && (
                     <button type="button" className="botao botao--secundario passo__acao" onClick={aoLoginFeito}>
-                      Já fiz o login (simulação)
+                      Já fiz o login
                     </button>
                   )}
                 </div>

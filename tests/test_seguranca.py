@@ -1,7 +1,7 @@
 import pytest
 
 from core.config import HOSTS_PERMITIDOS, PORTA
-from core.seguranca import host_permitido
+from core.seguranca import CABECALHO_SESSAO, ORIGEM_VITE, host_permitido, origens_permitidas
 
 
 def test_aceita_so_host_local():
@@ -49,3 +49,16 @@ def test_cabecalhos_tambem_na_recusa(cliente):
 def test_sem_pagina_de_documentacao(cliente):
     for caminho in ("/docs", "/redoc", "/openapi.json"):
         assert cliente.get(caminho).status_code == 404
+
+
+def test_origem_do_vite_so_com_painel_dev():
+    padrao = {"http://127.0.0.1:8780", "http://localhost:8780"}
+    assert origens_permitidas({}) == padrao
+    assert origens_permitidas({"PAINEL_DEV": "0"}) == padrao
+    assert origens_permitidas({"PAINEL_DEV": "sim"}) == padrao
+    assert origens_permitidas({"PAINEL_DEV": "1"}) == padrao | {ORIGEM_VITE}
+    assert ORIGEM_VITE == "http://127.0.0.1:5173"
+
+
+def test_nome_do_cabecalho_da_sessao():
+    assert CABECALHO_SESSAO == b"x-painel-chave"

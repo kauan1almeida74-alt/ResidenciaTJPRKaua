@@ -41,15 +41,16 @@ Peça aprovação ao usuário antes de: chamar o `arquiteto`; abrir mais de 3 ag
 
 Pilha: FastAPI (Python, `.venv` na raiz) e React + Vite + TypeScript em `frontend/`. Visual: Opção B, "Institucional claro". Estrutura em `docs/arquitetura.md`.
 
-- Só em `127.0.0.1:8780`. O back-end recusa Host diferente de `127.0.0.1:8780` e `localhost:8780` e qualquer método que não seja GET. Não mude para `0.0.0.0` nem abra CORS.
+- Só em `127.0.0.1:8780`. O back-end recusa Host diferente de `127.0.0.1:8780` e `localhost:8780`. Aceita GET em tudo e POST só em `/api/rotina/abrir` e `/api/avisar`, com a chave de sessão de `/api/sessao` no cabeçalho `X-Painel-Chave` e `Content-Type: application/json`; qualquer outro método dá 405. Se o POST vier com `Origin`, ela tem de ser a do próprio painel (porta 8780). POST sem `Origin` (programa local, não navegador) é aceito só com a chave de sessão certa. Não mude para `0.0.0.0` nem abra CORS.
+- `/api/rotina/abrir` abre no Chrome do usuário (perfil `perfil_chrome`) só os links de `config/acessos.local.json`, pelo `id` da etapa, só `https://`: `login` abre a etapa `tjpr-login`; `demais`, as outras, uma janela por tela. Só abre páginas. `/api/avisar` mostra aviso do Windows com texto fixo. Com `PAINEL_SEM_ABRIR=1` nada é aberto (os testes usam isso).
 - `/api/etapas` devolve só `id`, `nome` e `tela` de etapas e atalhos (mais `monitores` e o `titulo` opcional, vindo de `titulo_painel`). Nunca usuário, e-mail nem links.
-- A rotina no painel ainda é **simulada** (`frontend/src/rotina.ts`): não abre site nenhum. A automação real (Playwright) entra depois, com o `implementador`.
-- Subir: `iniciar-painel.cmd`. Desenvolvimento: suba o back-end (`.venv\Scripts\python.exe main.py`) e depois `npm run dev` (Vite em `127.0.0.1:5173`, com proxy de `/api`).
+- A rotina no painel abre os links no Chrome pelo back-end (`domains/navegador.py`), mas não lê nem confere as páginas. A automação com Playwright (filtrar e ordenar) entra depois, com o `implementador`.
+- Subir: `iniciar-painel.cmd` (para se a porta 8780 já estiver em uso, recompila o front-end se algum fonte mudou e só abre o navegador depois que `/api/saude` responder). Desenvolvimento: suba o back-end com `PAINEL_DEV=1` (no PowerShell: `$env:PAINEL_DEV="1"; .venv\Scripts\python.exe main.py`) e depois `npm run dev` (Vite em `127.0.0.1:5173`, com proxy de `/api`). Sem `PAINEL_DEV=1`, o back-end recusa os POST vindos do Vite.
 - Testes, um arquivo por vez: `.venv\Scripts\python.exe -m pytest tests/test_etapas.py` e, em `frontend/`, `npx vitest run src/rotina.test.ts`.
 
 ## Telas
 
-A rotina é escrita para dois monitores (`tela`: `principal` ou `secundaria` em `config/acessos.local.json`). Com um monitor só, as janelas da tela secundária ficam na principal (`scripts/posicionar-janela.ps1`). O seletor "1 monitor / 2 monitores" do painel segue a mesma regra.
+A rotina é escrita para dois monitores (`tela`: `principal` ou `secundaria` em `config/acessos.local.json`). No painel, quem posiciona é `domains/janelas.py`: com 2 monitores, a janela da tela secundária vai para o segundo monitor, maximizada. Com 1 monitor (ou sem segundo monitor ligado), a tela secundária vira uma segunda janela do Chrome na mesma tela. O seletor "1 monitor / 2 monitores" do painel segue a mesma regra. A rotina completa com o Claude (skill `rotina-abertura-gabinete`) ainda usa `scripts/posicionar-janela.ps1`.
 
 ## Segurança jurídica
 

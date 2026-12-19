@@ -1,0 +1,267 @@
+"""Abertura real dos links da rotina no Chrome do usuário.
+
+Regras (CLAUDE.md, "Sistemas externos" e "LGPD"):
+- Só abre páginas: nunca digita, clica, envia nem altera nada.
+- As URLs vêm só de `config/acessos.local.json`, pelo `id` da etapa; nunca do pedido. Só `https://`.
+- O Chrome é chamado com lista de argumentos (sem shell).
+- Nada de URL, usuário ou e-mail em log, resposta ou mensagem de erro.
+- Com `PAINEL_SEM_ABRIR=1`, nada é aberto: só se registra quantas janelas e abas seriam abertas.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from domains import janelas
+from domains.etapas import item_publico
+
+log = logging.getLogger("painel.navegador")
+
+GRUPOS = ("login", "demais")
+ID_LOGIN = "tjpr-login"
+PERFIL_PADRAO = "Default"
+# Começa com letra ou número (nunca "-", que viraria opção do Chrome); até 40 caracteres.
+_PERFIL_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
+LIMITE_URL = 4096
+ESPERA_TRAVA_S = 2.0  # quanto um segundo pedido espera a rotina em andamento antes de desistir
+
+
+class ErroAbertura(Exception):
+    """Erro com mensagem curta e segura para o usuário (sem dado pessoal)."""
+
+    status = 500
+
+    def __init__(self, mensagem: str):
+        super().__init__(mensagem)
+        self.mensagem = mensagem
+
+
+class SemConfiguracao(ErroAbertura):
+    status = 409
+
+
+class RotinaEmAndamento(ErroAbertura):
+    status = 409
+
+
+class ChromeNaoEncontrado(ErroAbertura):
+    status = 500
+
+
+@dataclass(frozen=True)
+class Aba:
+    id: str
+    nome: str
+    tela: str
+    url: str
+
+    def publica(self) -> dict[str, str]:
+        return {"id": self.id, "nome": self.nome, "tela": self.tela}
+
+
+@dataclass(frozen=True)
+class Janela:
+    tela: str
+    abas: tuple[Aba, ...]
+
+
+@dataclass(frozen=True)
+class Plano:
+    perfil: str
+    janelas: tuple[Janela, ...]
+    abas: tuple[Aba, ...]  # na ordem da configuração
+
+
+def url_segura(url: Any) -> str | None:
+    """Aceita só https com host, sem espaço nem caractere de controle."""
+    if not isinstance(url, str) or not url or len(url) > LIMITE_URL:
+        return None
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        return None
+    try:
+        partes = urlsplit(url)
+    except ValueError:
+        return None
+    if partes.scheme != "https" or not partes.hostname or not url.startswith("https://"):
+        return None
+    return url
+
+
+def perfil_seguro(valor: Any) -> str:
+    # fullmatch: o "$" do re.match aceitaria uma quebra de linha no fim.
+    return valor if isinstance(valor, str) and _PERFIL_VALIDO.fullmatch(valor) else PERFIL_PADRAO
+
+
+def ler_config(caminho: Path) -> dict[str, Any]:
+    try:
+        texto = caminho.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise SemConfiguracao("Configuração local não encontrada. Crie config/acessos.local.json.") from None
+    except (OSError, UnicodeDecodeError):
+        raise SemConfiguracao("Não foi possível ler config/acessos.local.json.") from None
+    try:
+        config = json.loads(texto)
+    except ValueError:
+        config = None
+    if not isinstance(config, dict):
+        # Sem detalhe do erro: a mensagem do JSON poderia trazer um trecho do arquivo.
+        raise SemConfiguracao("Configuração local inválida. Confira o JSON de config/acessos.local.json.")
+    return config
+
+
+def _abas_da_config(config: Mapping[str, Any]) -> list[Aba]:
+    """Etapas com id, nome e link https válidos, na ordem do arquivo, sem id repetido."""
+    etapas = config.get("etapas")
+    abas: list[Aba] = []
+    vistos: set[str] = set()
+    for bruta in etapas if isinstance(etapas, list) else []:
+        publico = item_publico(bruta)
+        if publico is None or publico["id"] in vistos:
+            continue
+        vistos.add(publico["id"])
+        url = url_segura(bruta.get("url"))
+        if url is not None:
+            abas.append(Aba(publico["id"], publico["nome"], publico["tela"], url))
+    return abas
+
+
+def planejar(config: Mapping[str, Any], grupo: str) -> Plano:
+    """Quais janelas e abas abrir. `login`: só a etapa tjpr-login. `demais`: o resto, uma janela por tela."""
+    abas = _abas_da_config(config)
+    perfil = perfil_seguro(config.get("perfil_chrome"))
+    if grupo == "login":
+        login = [aba for aba in abas if aba.id == ID_LOGIN]
+        if not login:
+            raise SemConfiguracao("A etapa de login do TJPR não está configurada com um link https.")
+        return Plano(perfil, (Janela(login[0].tela, (login[0],)),), (login[0],))
+    demais = [aba for aba in abas if aba.id != ID_LOGIN]
+    if not demais:
+        raise SemConfiguracao("Nenhuma outra etapa está configurada com um link https.")
+    por_tela = [Janela(tela, tuple(a for a in demais if a.tela == tela)) for tela in ("principal", "secundaria")]
+    return Plano(perfil, tuple(j for j in por_tela if j.abas), tuple(demais))
+
+
+def argumentos_chrome(chrome: str, perfil: str, urls: Sequence[str]) -> list[str]:
+    return [chrome, f"--profile-directory={perfil}", "--new-window", *urls]
+
+
+def localizar_chrome(ambiente: Mapping[str, str] | None = None) -> str | None:
+    """Procura o chrome.exe em %ProgramFiles%, %ProgramW6432%, %ProgramFiles(x86)% e %LOCALAPPDATA%."""
+    ambiente = os.environ if ambiente is None else ambiente
+    bases = [ambiente.get(n) for n in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA")]
+    for base in filter(None, bases):
+        candidato = Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        if candidato.is_file():
+            return str(candidato)
+    return None
+
+
+def _popen_destacado(argumentos: list[str]) -> None:
+    opcoes: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+    if sys.platform == "win32":
+        # Sem console e fora do grupo do servidor: fechar o painel não fecha o Chrome.
+        opcoes["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(argumentos, **opcoes)  # noqa: S603 - lista de argumentos, sem shell
+
+
+class LancadorChrome:
+    """Abre o plano no Chrome. As peças do sistema podem ser trocadas nos testes."""
+
+    def __init__(
+        self,
+        localizar: Callable[[], str | None] = localizar_chrome,
+        popen: Callable[[list[str]], None] = _popen_destacado,
+        monitor_secundario: Callable[[], janelas.Area | None] = janelas.area_monitor_secundario,
+        janelas_chrome: Callable[[str], set[int]] = janelas.janelas_do_chrome,
+        esperar_nova: Callable[[str, set[int]], int | None] = janelas.esperar_janela_nova,
+        mover: Callable[[int, janelas.Area], bool] = janelas.mover_e_maximizar,
+        espera_trava_s: float = ESPERA_TRAVA_S,
+    ):
+        self.localizar = localizar
+        self.popen = popen
+        self.monitor_secundario = monitor_secundario
+        self.janelas_chrome = janelas_chrome
+        self.esperar_nova = esperar_nova
+        self.mover = mover
+        self.espera_trava_s = espera_trava_s
+        self._trava = threading.Lock()
+
+    def abrir(self, plano: Plano, monitores: int) -> None:
+        chrome = self.localizar()
+        if not chrome:
+            raise ChromeNaoEncontrado("Chrome não encontrado neste computador.")
+        # Dois cliques seguidos não misturam as janelas. Sem esperar para sempre: se a rotina
+        # anterior ficar presa, o pedido novo recebe 409 em vez de prender outra thread.
+        if not self._trava.acquire(timeout=self.espera_trava_s):
+            raise RotinaEmAndamento("Rotina já em andamento.")
+        try:
+            self._abrir_janelas(chrome, plano, monitores)
+        finally:
+            self._trava.release()
+
+    def _abrir_janelas(self, chrome: str, plano: Plano, monitores: int) -> None:
+        area = self._segundo_monitor() if monitores == 2 else None
+        # A secundária abre antes: assim a janela nova achada é ela, e a principal fica na frente.
+        for janela in sorted(plano.janelas, key=lambda j: j.tela != "secundaria"):
+            mover = area is not None and janela.tela == "secundaria"
+            antes = self._janelas_antes(chrome) if mover else None
+            mover = mover and antes is not None
+            try:
+                self.popen(argumentos_chrome(chrome, plano.perfil, [aba.url for aba in janela.abas]))
+            except OSError:
+                raise ErroAbertura("Não foi possível abrir o Chrome.") from None
+            if mover:
+                self._mover_nova(chrome, antes, area)
+
+    # Achar e mover janela é só conforto: erro do Win32 (ctypes) nunca impede abrir as páginas.
+    # Os avisos de log não têm URL, título nem identificador de janela.
+
+    def _segundo_monitor(self) -> janelas.Area | None:
+        try:
+            return self.monitor_secundario()
+        except Exception:  # noqa: BLE001
+            log.warning("Não foi possível consultar os monitores; tudo abre no monitor principal.")
+            return None
+
+    def _janelas_antes(self, chrome: str) -> set[int] | None:
+        try:
+            return set(self.janelas_chrome(chrome))
+        except Exception:  # noqa: BLE001
+            log.warning("Não foi possível listar as janelas do Chrome; a janela da tela secundária não será movida.")
+            return None
+
+    def _mover_nova(self, chrome: str, antes: set[int], area: janelas.Area) -> None:
+        try:
+            nova = self.esperar_nova(chrome, antes)
+            movida = nova is not None and self.mover(nova, area)
+        except Exception:  # noqa: BLE001
+            log.warning("Falha ao achar ou mover a janela da tela secundária; ela fica onde o Chrome abriu.")
+            return
+        if not movida:
+            log.warning("Janela da tela secundária não foi movida para o segundo monitor.")
+
+
+def abrir(config_local: Path, grupo: str, monitores: int, lancador: LancadorChrome, simular: bool) -> dict[str, Any]:
+    """Abre o grupo pedido e devolve só id, nome e tela do que foi aberto."""
+    plano = planejar(ler_config(config_local), grupo)
+    total_abas = len(plano.abas)
+    if simular:
+        log.warning("Simulação (PAINEL_SEM_ABRIR=1): %d janela(s) e %d aba(s) seriam abertas.", len(plano.janelas), total_abas)
+    else:
+        lancador.abrir(plano, monitores)
+        log.info("Abertas %d janela(s) e %d aba(s).", len(plano.janelas), total_abas)
+    return {"abertas": [aba.publica() for aba in plano.abas], "simulado": simular}
+
+
+def simulacao_ligada() -> bool:
+    return os.environ.get("PAINEL_SEM_ABRIR") == "1"

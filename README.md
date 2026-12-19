@@ -2,7 +2,7 @@
 
 Sistema local para a rotina de trabalho no gabinete: um painel em `http://127.0.0.1:8780` com atalhos, a rotina de abertura numa linha do tempo e avisos. Visual: Opção B, "Institucional claro".
 
-Por enquanto a rotina é **simulada**: o painel mostra os estados das etapas, mas não abre nenhum site nem faz login. A automação real (Playwright) vem depois.
+O botão "Iniciar rotina" abre a Intranet do TJPR no Chrome e, depois que você confirma o login, abre os demais sistemas, cada um na janela da sua tela. O filtro do Projudi e a escolha da aba da planilha ficam na rotina completa com o Claude.
 
 ## Pilha
 
@@ -25,11 +25,11 @@ Depois preencha `config/acessos.local.json` (usuário, e-mail, links e, se quise
 
 ## Usar
 
-Dê dois cliques em `iniciar-painel.cmd`. Ele compila o front-end na primeira vez, abre o navegador e sobe o servidor. Para parar, feche a janela preta.
+Dê dois cliques em `iniciar-painel.cmd`. Ele confere se a porta 8780 está livre (se o painel já estiver aberto, avisa "O painel já está aberto. Feche a janela do painel antigo e rode de novo." e para), recompila o front-end quando algum fonte mudou, sobe o servidor e só abre o navegador depois que o painel responder. Para parar, feche a janela preta.
 
 ## Desenvolver
 
-1. Back-end: `.venv\Scripts\python.exe main.py`
+1. Back-end em modo de desenvolvimento: `$env:PAINEL_DEV="1"; .venv\Scripts\python.exe main.py` (sem `PAINEL_DEV=1`, o back-end recusa os POST vindos do Vite).
 2. Front-end com recarga automática: `npm run dev` (abre em `http://127.0.0.1:5173` e repassa `/api` para o back-end).
 3. Depois de mudar o front-end: `npm run build`.
 

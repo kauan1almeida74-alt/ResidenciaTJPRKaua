@@ -1,14 +1,20 @@
 /**
- * Simulação da rotina de abertura. Nenhum site é aberto: só os estados mudam.
- * Quando a automação real (Playwright) chegar, ela substitui os eventos `tique` e `loginFeito`.
+ * Estado da rotina de abertura. O redutor é puro: ele não abre nada nem fala com o servidor.
+ * Quem chama a API (`api.ts`, a partir de `App.tsx`) traduz as respostas nestes eventos:
+ * `iniciar`, `loginPedido` (Intranet aberta, espera o login), `tique` (1 s), `loginConfirmado`,
+ * `abertas` (resposta do grupo "demais"), `falhou` (erro de rede ou do servidor), `cancelar` e `avisar`.
  */
-import type { Aviso, EstadoEtapa, TipoAviso } from "./tipos";
+import type { Aviso, EstadoEtapa, Item, Tela, TipoAviso } from "./tipos";
+import { telaEfetiva } from "./telas";
 
 export const ESPERA_LOGIN_S = 5 * 60;
-export const DURACAO_ETAPA_S = 2;
 export const MAX_AVISOS = 6;
+export const NOTA_SEM_LOGIN = "Login não feito em 5 min";
+export const NOTA_NAO_ABERTA = "Não foi aberta";
+export const ID_ETAPA_LOGIN = "tjpr-login";
 
-export interface EtapaSimulada {
+export interface EtapaRotina {
+  id: string;
   nome: string;
   esperaLogin: boolean;
   pedidoLogin?: string;
@@ -16,25 +22,35 @@ export interface EtapaSimulada {
 
 export interface Painel {
   fase: "parada" | "rodando" | "terminada";
-  etapas: EtapaSimulada[];
+  etapas: EtapaRotina[];
   estados: EstadoEtapa[];
   notas: string[];
+  /** Etapa em foco: a do login enquanto espera; depois, a primeira das demais. */
   atual: number;
   segundos: number;
+  /** Horário-limite do login (ms, `Date.now()`); a contagem sai dele, não de tiques. */
+  limite: number | null;
   inicio: string | null;
   avisos: Aviso[];
   proximoAviso: number;
+  /** O login já foi confirmado (o segundo clique não faz nada). */
+  confirmado: boolean;
+  /** O tempo do login acabou: o painel deve chamar `avisar` uma vez. */
+  tempoEsgotado: boolean;
 }
 
 export type Evento =
-  | { tipo: "configurar"; etapas: EtapaSimulada[] }
+  | { tipo: "configurar"; etapas: EtapaRotina[] }
   | { tipo: "iniciar"; hora: string }
-  | { tipo: "tique"; hora: string }
-  | { tipo: "loginFeito"; hora: string }
+  | { tipo: "loginPedido"; hora: string; agora: number }
+  | { tipo: "tique"; hora: string; agora: number }
+  | { tipo: "loginConfirmado"; hora: string }
+  | { tipo: "abertas"; hora: string; abertas: Item[]; monitores: 1 | 2 }
+  | { tipo: "falhou"; hora: string; mensagem: string }
   | { tipo: "cancelar"; hora: string }
   | { tipo: "avisar"; aviso: TipoAviso; hora: string; texto: string };
 
-export function painelInicial(etapas: EtapaSimulada[] = []): Painel {
+export function painelInicial(etapas: EtapaRotina[] = []): Painel {
   return {
     fase: "parada",
     etapas,
@@ -42,9 +58,12 @@ export function painelInicial(etapas: EtapaSimulada[] = []): Painel {
     notas: etapas.map(() => ""),
     atual: -1,
     segundos: 0,
+    limite: null,
     inicio: null,
     avisos: [],
     proximoAviso: 1,
+    confirmado: false,
+    tempoEsgotado: false,
   };
 }
 
@@ -53,48 +72,45 @@ export function formatarTempo(segundos: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** Notas extras de cada etapa aberta. */
+export function notaExtra(id: string): string {
+  if (id === "projudi") return "Filtro do localizador e ordem por Recebimento: peça a rotina completa ao Claude.";
+  if (id === "planilha-gabinete") return "Escolha a aba do mês mais recente.";
+  if (id === "trello" || id === "sharepoint" || id.startsWith("sharepoint-")) return "Faça o login se pedir.";
+  return "";
+}
+
+function notaAberta(id: string, tela: Tela, monitores: 1 | 2): string {
+  const base = telaEfetiva(tela, monitores) === "principal" ? "Aberta na tela principal" : "Aberta na tela secundária";
+  const extra = notaExtra(id);
+  return extra ? `${base} · ${extra}` : base;
+}
+
+function indiceLogin(p: Painel): number {
+  const i = p.etapas.findIndex((e) => e.id === ID_ETAPA_LOGIN);
+  return i >= 0 ? i : 0;
+}
+
 function avisar(p: Painel, tipo: TipoAviso, hora: string, texto: string): Painel {
   const aviso = { id: p.proximoAviso, tipo, hora, texto };
   return { ...p, avisos: [aviso, ...p.avisos].slice(0, MAX_AVISOS), proximoAviso: p.proximoAviso + 1 };
 }
 
-function notaLogin(etapa: EtapaSimulada, restante: number): string {
+function notaLogin(etapa: EtapaRotina, restante: number): string {
   return `${etapa.pedidoLogin ?? "Esperando seu login"} · ${formatarTempo(restante)} restantes`;
 }
 
-/** Põe a etapa `i` em andamento ou esperando login; se não houver mais etapas, termina. */
-function entrarNaEtapa(p: Painel, i: number, hora: string): Painel {
-  if (i >= p.etapas.length) {
-    return avisar({ ...p, fase: "terminada", atual: -1 }, "informacao", hora, "Rotina concluída (simulação). Todas as etapas terminaram.");
-  }
-  const etapa = p.etapas[i];
+/** Encerra a rotina: toda etapa que estava esperando ou abrindo vira "falhou" com `nota`. */
+function encerrar(p: Painel, nota: string): Painel {
   const estados = [...p.estados];
   const notas = [...p.notas];
-  if (etapa.esperaLogin) {
-    estados[i] = "login";
-    notas[i] = notaLogin(etapa, ESPERA_LOGIN_S);
-    const proximo = { ...p, estados, notas, atual: i, segundos: ESPERA_LOGIN_S };
-    return avisar(proximo, "atencao", hora, `${etapa.nome}: esperando o seu login. Se ele não for feito em 5 min, a rotina para com o aviso "Login não feito em 5 min".`);
-  }
-  estados[i] = "andamento";
-  notas[i] = "";
-  return { ...p, estados, notas, atual: i, segundos: DURACAO_ETAPA_S };
-}
-
-function concluirAtual(p: Painel, hora: string): Painel {
-  const estados = [...p.estados];
-  const notas = [...p.notas];
-  estados[p.atual] = "concluida";
-  notas[p.atual] = "";
-  return entrarNaEtapa({ ...p, estados, notas }, p.atual + 1, hora);
-}
-
-function falharAtual(p: Painel, hora: string, nota: string, tipo: TipoAviso, texto: string): Painel {
-  const estados = [...p.estados];
-  const notas = [...p.notas];
-  estados[p.atual] = "falhou";
-  notas[p.atual] = nota;
-  return avisar({ ...p, estados, notas, fase: "terminada", atual: -1, segundos: 0 }, tipo, hora, texto);
+  estados.forEach((e, i) => {
+    if (e === "login" || e === "andamento") {
+      estados[i] = "falhou";
+      notas[i] = nota;
+    }
+  });
+  return { ...p, estados, notas, fase: "terminada", atual: -1, segundos: 0, limite: null };
 }
 
 export function reduzir(p: Painel, evento: Evento): Painel {
@@ -106,29 +122,77 @@ export function reduzir(p: Painel, evento: Evento): Painel {
     case "iniciar": {
       if (p.fase === "rodando" || p.etapas.length === 0) return p;
       const limpo = { ...painelInicial(p.etapas), avisos: p.avisos, proximoAviso: p.proximoAviso, fase: "rodando" as const, inicio: evento.hora };
-      const iniciado = avisar(limpo, "informacao", evento.hora, "Rotina iniciada (simulação: nenhum site é aberto).");
-      return entrarNaEtapa(iniciado, 0, evento.hora);
+      const i = indiceLogin(limpo);
+      const estados = [...limpo.estados];
+      estados[i] = "andamento";
+      return avisar({ ...limpo, estados, atual: i }, "informacao", evento.hora, "Rotina iniciada. Abrindo a Intranet no Chrome.");
+    }
+    case "loginPedido": {
+      if (p.fase !== "rodando" || p.confirmado || p.atual < 0 || p.estados[p.atual] !== "andamento") return p;
+      const etapa = p.etapas[p.atual];
+      const estados = [...p.estados];
+      const notas = [...p.notas];
+      estados[p.atual] = "login";
+      notas[p.atual] = notaLogin(etapa, ESPERA_LOGIN_S);
+      return avisar(
+        { ...p, estados, notas, segundos: ESPERA_LOGIN_S, limite: evento.agora + ESPERA_LOGIN_S * 1000 },
+        "atencao",
+        evento.hora,
+        `${etapa.nome}: a Intranet abriu no Chrome. Faça o login e o código de uso único, depois clique em "Já fiz o login". Se não clicar em 5 min, a rotina para.`,
+      );
     }
     case "tique": {
-      if (p.fase !== "rodando" || p.atual < 0) return p;
-      const segundos = p.segundos - 1;
+      if (p.fase !== "rodando" || p.atual < 0 || p.estados[p.atual] !== "login") return p;
+      const segundos = Math.ceil(((p.limite ?? evento.agora) - evento.agora) / 1000);
       const etapa = p.etapas[p.atual];
-      if (p.estados[p.atual] === "login") {
-        if (segundos <= 0) {
-          return falharAtual(p, evento.hora, "Login não feito em 5 min", "erro", `${etapa.nome}: login não feito em 5 min. A rotina parou.`);
-        }
-        const notas = [...p.notas];
-        notas[p.atual] = notaLogin(etapa, segundos);
-        return { ...p, segundos, notas };
+      if (segundos <= 0) {
+        const parado = encerrar(p, NOTA_SEM_LOGIN);
+        return avisar({ ...parado, tempoEsgotado: true }, "erro", evento.hora, `${etapa.nome}: login não feito em 5 min. A rotina parou e as outras etapas não foram abertas.`);
       }
-      return segundos <= 0 ? concluirAtual(p, evento.hora) : { ...p, segundos };
+      const notas = [...p.notas];
+      notas[p.atual] = notaLogin(etapa, segundos);
+      return { ...p, segundos, notas };
     }
-    case "loginFeito":
-      if (p.fase !== "rodando" || p.estados[p.atual] !== "login") return p;
-      return concluirAtual(avisar(p, "informacao", evento.hora, `${p.etapas[p.atual].nome}: login confirmado.`), evento.hora);
-    case "cancelar":
-      if (p.fase !== "rodando" || p.atual < 0) return p;
-      return falharAtual(p, evento.hora, "Cancelada por você", "atencao", "Rotina cancelada por você. As etapas seguintes não foram feitas.");
+    case "loginConfirmado": {
+      if (p.fase !== "rodando" || p.confirmado || p.atual < 0 || p.estados[p.atual] !== "login") return p;
+      const i = p.atual;
+      const estados = p.estados.map((_e, k): EstadoEtapa => (k === i ? "concluida" : "andamento"));
+      const notas = p.notas.map((n, k) => (k === i ? "" : n));
+      const proxima = estados.findIndex((e) => e === "andamento");
+      const seguinte = { ...p, estados, notas, confirmado: true, segundos: 0, limite: null, atual: proxima };
+      if (proxima < 0) return avisar({ ...seguinte, fase: "terminada" }, "informacao", evento.hora, "Rotina concluída. Todas as etapas foram abertas.");
+      return avisar(seguinte, "informacao", evento.hora, `${p.etapas[i].nome}: login confirmado. Abrindo as demais etapas.`);
+    }
+    case "abertas": {
+      if (p.fase !== "rodando" || !p.confirmado) return p;
+      const estados = [...p.estados];
+      const notas = [...p.notas];
+      let falhas = 0;
+      p.etapas.forEach((etapa, i) => {
+        if (estados[i] !== "andamento") return;
+        const achada = evento.abertas.find((a) => a.id === etapa.id);
+        if (achada) {
+          estados[i] = "concluida";
+          notas[i] = notaAberta(etapa.id, achada.tela, evento.monitores);
+        } else {
+          estados[i] = "falhou";
+          notas[i] = NOTA_NAO_ABERTA;
+          falhas++;
+        }
+      });
+      const fim = { ...p, estados, notas, fase: "terminada" as const, atual: -1, segundos: 0, limite: null };
+      return falhas
+        ? avisar(fim, "atencao", evento.hora, `Rotina terminou, mas ${falhas} etapa(s) não foram abertas.`)
+        : avisar(fim, "informacao", evento.hora, "Rotina concluída. Todas as etapas foram abertas.");
+    }
+    case "falhou": {
+      if (p.fase !== "rodando") return p;
+      return avisar(encerrar(p, NOTA_NAO_ABERTA), "erro", evento.hora, evento.mensagem);
+    }
+    case "cancelar": {
+      if (p.fase !== "rodando") return p;
+      return avisar(encerrar(p, "Cancelada por você"), "atencao", evento.hora, "Rotina cancelada por você. As etapas seguintes não foram abertas; as janelas já pedidas ao Chrome podem abrir mesmo assim.");
+    }
   }
 }
 

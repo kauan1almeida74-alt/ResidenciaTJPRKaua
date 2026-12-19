@@ -1,86 +1,194 @@
 import { describe, expect, it } from "vitest";
-import { DURACAO_ETAPA_S, ESPERA_LOGIN_S, MAX_AVISOS, concluidas, formatarTempo, painelInicial, reduzir, type EtapaSimulada, type Painel } from "./rotina";
+import { ESPERA_LOGIN_S, ID_ETAPA_LOGIN, MAX_AVISOS, concluidas, formatarTempo, painelInicial, reduzir, type EtapaRotina, type Painel } from "./rotina";
 
-const ETAPAS: EtapaSimulada[] = [
-  { nome: "Login fictício", esperaLogin: true, pedidoLogin: "Digite o código" },
-  { nome: "Pasta fictícia", esperaLogin: false },
-  { nome: "Quadro fictício", esperaLogin: true },
+const ETAPAS: EtapaRotina[] = [
+  { id: "tjpr-login", nome: "Login fictício", esperaLogin: true, pedidoLogin: "Digite o código" },
+  { id: "sharepoint", nome: "Pasta fictícia", esperaLogin: false },
+  { id: "projudi", nome: "Sistema fictício", esperaLogin: false },
+  { id: "planilha-gabinete", nome: "Planilha fictícia", esperaLogin: false },
+  { id: "outra", nome: "Outra fictícia", esperaLogin: false },
 ];
 const H = "08:00";
 
+const T0 = 1_700_000_000_000; // relógio fictício, em ms
+
+/** Faz `n` tiques de 1 s, contados a partir do pedido do login (T0). */
 function tiques(p: Painel, n: number): Painel {
-  for (let i = 0; i < n; i++) p = reduzir(p, { tipo: "tique", hora: H });
+  for (let i = 0; i < n; i++) {
+    const passados = p.limite === null ? ESPERA_LOGIN_S : ESPERA_LOGIN_S - p.segundos;
+    p = reduzir(p, { tipo: "tique", hora: H, agora: T0 + (passados + 1) * 1000 });
+  }
   return p;
 }
 
-describe("rotina simulada", () => {
+function esperando(): Painel {
+  const p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
+  return reduzir(p, { tipo: "loginPedido", hora: H, agora: T0 });
+}
+
+function confirmado(): Painel {
+  return reduzir(esperando(), { tipo: "loginConfirmado", hora: H });
+}
+
+describe("rotina real: redutor", () => {
   it("começa parada com todas as etapas aguardando", () => {
     const p = painelInicial(ETAPAS);
     expect(p.fase).toBe("parada");
-    expect(p.estados).toEqual(["aguardando", "aguardando", "aguardando"]);
+    expect(p.estados).toEqual(Array(5).fill("aguardando"));
   });
 
-  it("ao iniciar, a primeira etapa espera o login e avisa", () => {
+  it("ao iniciar, a etapa do login fica em andamento até a Intranet abrir", () => {
     const p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
     expect(p.fase).toBe("rodando");
     expect(p.inicio).toBe(H);
-    expect(p.estados[0]).toBe("login");
-    expect(p.notas[0]).toBe("Digite o código · 5:00 restantes");
-    expect(p.avisos.map((a) => a.tipo)).toEqual(["atencao", "informacao"]);
+    expect(p.estados[0]).toBe("andamento");
+    expect(p.avisos[0].texto).not.toMatch(/simula/i);
   });
 
-  it("conta o tempo do login e falha depois de 5 min", () => {
-    let p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
-    p = tiques(p, 1);
+  it("loginPedido deixa a etapa esperando o login, com 5 minutos", () => {
+    const p = esperando();
+    expect(p.estados[0]).toBe("login");
+    expect(p.segundos).toBe(ESPERA_LOGIN_S);
+    expect(p.notas[0]).toBe("Digite o código · 5:00 restantes");
+    expect(p.avisos[0].texto).toContain("Já fiz o login");
+    expect(p.avisos[0].texto).not.toMatch(/simula/i);
+  });
+
+  it("conta o tempo e, sem o clique, falha com a nota e pede o aviso", () => {
+    let p = tiques(esperando(), 1);
     expect(p.notas[0]).toBe("Digite o código · 4:59 restantes");
     p = tiques(p, ESPERA_LOGIN_S - 1);
     expect(p.estados[0]).toBe("falhou");
     expect(p.notas[0]).toBe("Login não feito em 5 min");
     expect(p.fase).toBe("terminada");
+    expect(p.tempoEsgotado).toBe(true);
     expect(p.avisos[0].tipo).toBe("erro");
-    expect(p.estados.slice(1)).toEqual(["aguardando", "aguardando"]);
+    expect(p.estados.slice(1)).toEqual(Array(4).fill("aguardando"));
   });
 
-  it("login feito conclui a etapa e passa para a próxima em andamento", () => {
-    let p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
-    p = reduzir(p, { tipo: "loginFeito", hora: H });
-    expect(p.estados).toEqual(["concluida", "andamento", "aguardando"]);
-    expect(concluidas(p)).toBe(1);
+  it("loginConfirmado conclui o login e põe as demais em andamento", () => {
+    const p = confirmado();
+    expect(p.estados).toEqual(["concluida", "andamento", "andamento", "andamento", "andamento"]);
+    expect(p.confirmado).toBe(true);
+    expect(p.fase).toBe("rodando");
   });
 
-  it("percorre todas as etapas até concluir", () => {
-    let p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
-    p = reduzir(p, { tipo: "loginFeito", hora: H });
-    p = tiques(p, DURACAO_ETAPA_S);
-    expect(p.estados).toEqual(["concluida", "concluida", "login"]);
-    expect(p.notas[2]).toBe("Esperando seu login · 5:00 restantes");
-    p = reduzir(p, { tipo: "loginFeito", hora: H });
+  it("a contagem sai do horário-limite: um tique atrasado desconta o tempo todo", () => {
+    const p = esperando();
+    expect(p.limite).toBe(T0 + ESPERA_LOGIN_S * 1000);
+    const depois = reduzir(p, { tipo: "tique", hora: H, agora: T0 + 90_000 }); // aba oculta: 90 s sem tique
+    expect(depois.segundos).toBe(ESPERA_LOGIN_S - 90);
+    expect(depois.notas[0]).toBe("Digite o código · 3:30 restantes");
+    const fim = reduzir(p, { tipo: "tique", hora: H, agora: T0 + ESPERA_LOGIN_S * 1000 + 40_000 });
+    expect(fim.tempoEsgotado).toBe(true);
+    expect(fim.limite).toBeNull();
+  });
+
+  it("a etapa de login é a de id tjpr-login, mesmo que outra espere login antes", () => {
+    const etapas: EtapaRotina[] = [
+      { id: "outra-espera", nome: "Antes fictícia", esperaLogin: true },
+      { id: ID_ETAPA_LOGIN, nome: "Login fictício", esperaLogin: true },
+    ];
+    const p = reduzir(painelInicial(etapas), { tipo: "iniciar", hora: H });
+    expect(p.atual).toBe(1);
+    expect(p.estados).toEqual(["aguardando", "andamento"]);
+  });
+
+  it("o cancelamento avisa que janelas já pedidas podem abrir", () => {
+    const p = reduzir(esperando(), { tipo: "cancelar", hora: H });
+    expect(p.avisos[0].texto).toContain("as janelas já pedidas ao Chrome podem abrir mesmo assim.");
+  });
+
+  it("segundo clique em 'Já fiz o login' não muda nada", () => {
+    const p = confirmado();
+    expect(reduzir(p, { tipo: "loginConfirmado", hora: H })).toBe(p);
+  });
+
+  it("depois da confirmação o relógio não falha mais a rotina", () => {
+    const p = confirmado();
+    expect(tiques(p, ESPERA_LOGIN_S + 5)).toEqual(p);
+  });
+
+  it("abertas conclui com a tela e as notas, e marca as não abertas", () => {
+    const p = reduzir(confirmado(), {
+      tipo: "abertas",
+      hora: H,
+      monitores: 2,
+      abertas: [
+        { id: "sharepoint", nome: "x", tela: "principal" },
+        { id: "projudi", nome: "x", tela: "secundaria" },
+        { id: "planilha-gabinete", nome: "x", tela: "secundaria" },
+      ],
+    });
+    expect(p.estados).toEqual(["concluida", "concluida", "concluida", "concluida", "falhou"]);
+    expect(p.notas[1]).toBe("Aberta na tela principal · Faça o login se pedir.");
+    expect(p.notas[2]).toBe("Aberta na tela secundária · Filtro do localizador e ordem por Recebimento: peça a rotina completa ao Claude.");
+    expect(p.notas[3]).toBe("Aberta na tela secundária · Escolha a aba do mês mais recente.");
+    expect(p.notas[4]).toBe("Não foi aberta");
     expect(p.fase).toBe("terminada");
-    expect(concluidas(p)).toBe(3);
+    expect(concluidas(p)).toBe(4);
+  });
+
+  it("com 1 monitor tudo é aberto na tela principal", () => {
+    const p = reduzir(confirmado(), {
+      tipo: "abertas",
+      hora: H,
+      monitores: 1,
+      abertas: ETAPAS.slice(1).map((e) => ({ id: e.id, nome: e.nome, tela: "secundaria" as const })),
+    });
+    expect(p.notas[1]).toBe("Aberta na tela principal · Faça o login se pedir.");
+    expect(p.notas[4]).toBe("Aberta na tela principal");
     expect(p.avisos[0].texto).toContain("Rotina concluída");
   });
 
-  it("cancelar marca a etapa atual como falhou", () => {
+  it("abertas antes da confirmação é ignorado", () => {
+    const p = esperando();
+    expect(reduzir(p, { tipo: "abertas", hora: H, monitores: 2, abertas: [] })).toBe(p);
+  });
+
+  it("erro ao abrir o login falha a etapa atual com o aviso do servidor", () => {
     let p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
-    p = reduzir(p, { tipo: "loginFeito", hora: H });
-    p = reduzir(p, { tipo: "cancelar", hora: H });
-    expect(p.estados).toEqual(["concluida", "falhou", "aguardando"]);
-    expect(p.notas[1]).toBe("Cancelada por você");
+    p = reduzir(p, { tipo: "falhou", hora: H, mensagem: "Mensagem fictícia do servidor" });
+    expect(p.estados[0]).toBe("falhou");
+    expect(p.fase).toBe("terminada");
+    expect(p.avisos[0]).toMatchObject({ tipo: "erro", texto: "Mensagem fictícia do servidor" });
+    expect(p.estados.slice(1)).toEqual(Array(4).fill("aguardando"));
+  });
+
+  it("erro ao abrir as demais falha as que estavam abrindo e mantém o login concluído", () => {
+    const p = reduzir(confirmado(), { tipo: "falhou", hora: H, mensagem: "Erro fictício" });
+    expect(p.estados).toEqual(["concluida", "falhou", "falhou", "falhou", "falhou"]);
+    expect(p.notas[1]).toBe("Não foi aberta");
     expect(p.fase).toBe("terminada");
   });
 
-  it("reiniciar depois de terminar volta tudo para o começo", () => {
-    let p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
-    p = reduzir(p, { tipo: "cancelar", hora: H });
-    p = reduzir(p, { tipo: "iniciar", hora: "09:00" });
-    expect(p.estados).toEqual(["login", "aguardando", "aguardando"]);
-    expect(p.inicio).toBe("09:00");
+  it("cancelar durante a espera para a rotina e a resposta tardia não abre nada", () => {
+    let p = reduzir(esperando(), { tipo: "cancelar", hora: H });
+    expect(p.estados[0]).toBe("falhou");
+    expect(p.notas[0]).toBe("Cancelada por você");
+    expect(p.fase).toBe("terminada");
+    const antes = p;
+    p = reduzir(p, { tipo: "loginPedido", hora: H, agora: T0 });
+    p = reduzir(p, { tipo: "loginConfirmado", hora: H });
+    p = reduzir(p, { tipo: "abertas", hora: H, monitores: 2, abertas: [{ id: "sharepoint", nome: "x", tela: "principal" }] });
+    expect(p).toBe(antes);
   });
 
-  it("ignora eventos fora de hora e rotina sem etapas", () => {
+  it("reiniciar depois de terminar volta tudo para o começo", () => {
+    let p = reduzir(esperando(), { tipo: "cancelar", hora: H });
+    p = reduzir(p, { tipo: "iniciar", hora: "09:00" });
+    expect(p.estados).toEqual(["andamento", "aguardando", "aguardando", "aguardando", "aguardando"]);
+    expect(p.inicio).toBe("09:00");
+    expect(p.confirmado).toBe(false);
+    expect(p.tempoEsgotado).toBe(false);
+  });
+
+  it("não inicia duas vezes nem sem etapas, e ignora eventos fora de hora", () => {
+    const rodando = esperando();
+    expect(reduzir(rodando, { tipo: "iniciar", hora: H })).toBe(rodando);
     const parado = painelInicial(ETAPAS);
-    expect(reduzir(parado, { tipo: "tique", hora: H })).toBe(parado);
-    expect(reduzir(parado, { tipo: "loginFeito", hora: H })).toBe(parado);
+    expect(reduzir(parado, { tipo: "tique", hora: H, agora: T0 })).toBe(parado);
+    expect(reduzir(parado, { tipo: "loginConfirmado", hora: H })).toBe(parado);
     expect(reduzir(parado, { tipo: "cancelar", hora: H })).toBe(parado);
     const vazio = painelInicial([]);
     expect(reduzir(vazio, { tipo: "iniciar", hora: H })).toBe(vazio);

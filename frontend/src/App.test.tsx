@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
@@ -19,15 +19,33 @@ function respostaJson(corpo: unknown, status = 200): Response {
   return new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function simularServidor(etapas: unknown = ETAPAS_FICTICIAS) {
-  const buscar = vi.fn(async (url: string) => {
+interface Opcoes {
+  abrir?: (corpo: { grupo: string; monitores: number }) => Response;
+}
+
+function simularServidor(etapas: unknown = ETAPAS_FICTICIAS, opcoes: Opcoes = {}) {
+  const abrirPadrao = (corpo: { grupo: string }) =>
+    respostaJson({
+      abertas: corpo.grupo === "login" ? [ETAPAS_FICTICIAS.etapas[0]] : [ETAPAS_FICTICIAS.etapas[1]],
+      simulado: false,
+    });
+  const buscar = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/saude") return respostaJson({ ok: true });
     if (url === "/api/etapas") return respostaJson(etapas);
+    if (url === "/api/sessao") return respostaJson({ chave: "chave-ficticia" });
+    if (url === "/api/rotina/abrir") return (opcoes.abrir ?? abrirPadrao)(JSON.parse(init?.body as string));
+    if (url === "/api/avisar") return respostaJson({ ok: true, simulado: false });
     return respostaJson({}, 404);
   });
   vi.stubGlobal("fetch", buscar);
   return buscar;
 }
+
+function chamadas(buscar: ReturnType<typeof simularServidor>, rota: string) {
+  return buscar.mock.calls.filter((c) => c[0] === rota);
+}
+
+const estadosDe = (c: HTMLElement) => [...c.querySelectorAll(".passo")].map((p) => p.getAttribute("data-estado"));
 
 beforeEach(() => window.localStorage.clear());
 afterEach(() => {
@@ -76,23 +94,157 @@ describe("painel", () => {
     );
   });
 
-  it("rotina simulada: login, andamento e cancelamento", async () => {
-    simularServidor();
+  it("rotina real: abre o login, espera o clique e abre as demais uma única vez", async () => {
+    const buscar = simularServidor();
     const { container } = render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
 
-    const estados = () => [...container.querySelectorAll(".passo")].map((p) => p.getAttribute("data-estado"));
-    expect(estados()).toEqual(["login", "aguardando"]);
-    expect(screen.getByText(/Digite o código de uso único · 5:00 restantes/)).toBeTruthy();
+    await waitFor(() => expect(estadosDe(container)).toEqual(["login", "aguardando"]));
+    expect((screen.getByRole("button", { name: "Iniciar rotina" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/A Intranet abriu no Chrome/)).toBeTruthy();
+    expect(screen.queryByText(/simulação/i)).toBeNull();
+    const [, init] = chamadas(buscar, "/api/rotina/abrir")[0];
+    expect(JSON.parse(init?.body as string)).toEqual({ grupo: "login", monitores: 2 });
+    expect((init?.headers as Record<string, string>)["X-Painel-Chave"]).toBe("chave-ficticia");
 
-    fireEvent.click(screen.getByRole("button", { name: "Já fiz o login (simulação)" }));
-    expect(estados()).toEqual(["concluida", "andamento"]);
-    expect(screen.getByText(/1 de 2 concluídas/)).toBeTruthy();
+    const botao = screen.getByRole("button", { name: "Já fiz o login" });
+    fireEvent.click(botao);
+    fireEvent.click(botao);
+    await waitFor(() => expect(estadosDe(container)).toEqual(["concluida", "concluida"]));
+    expect(screen.getByText("Aberta na tela secundária")).toBeTruthy();
+    expect(chamadas(buscar, "/api/rotina/abrir")).toHaveLength(2);
+    expect(screen.getByText(/2 de 2 concluídas/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Iniciar rotina" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 
+  it("mostra o aviso de modo de teste e a mensagem de erro do servidor", async () => {
+    simularServidor(ETAPAS_FICTICIAS, { abrir: () => respostaJson({ erro: "Chrome fictício indisponível" }, 409) });
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    expect(await screen.findByText("Chrome fictício indisponível")).toBeTruthy();
+    expect(estadosDe(container)).toEqual(["falhou", "aguardando"]);
+
+    cleanup();
+    simularServidor(ETAPAS_FICTICIAS, { abrir: () => respostaJson({ abertas: [], simulado: true }) });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    expect(await screen.findByText("Modo de teste: nada foi aberto no Chrome.")).toBeTruthy();
+  });
+
+  it("erro de rede mostra o texto padrão, sem endereço", async () => {
+    const buscar = simularServidor();
+    buscar.mockImplementation(async (url: string) => {
+      if (url === "/api/etapas") return respostaJson(ETAPAS_FICTICIAS);
+      if (url === "/api/saude") return respostaJson({ ok: true });
+      throw new TypeError("Failed to fetch");
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    expect(await screen.findByText("Não foi possível falar com o servidor do painel")).toBeTruthy();
+  });
+
+  it("cancelar a espera não abre as demais", async () => {
+    const buscar = simularServidor();
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    await screen.findByRole("button", { name: "Já fiz o login" });
     fireEvent.click(screen.getByRole("button", { name: "Cancelar rotina" }));
-    expect(estados()).toEqual(["concluida", "falhou"]);
+    expect(estadosDe(container)).toEqual(["falhou", "aguardando"]);
     expect(screen.getByText("Cancelada por você")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Iniciar rotina" })).toBeTruthy();
+    expect(chamadas(buscar, "/api/rotina/abrir")).toHaveLength(1);
+  });
+
+  it("depois de 5 min sem o clique, falha e chama o aviso do Windows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const buscar = simularServidor();
+      const { container } = render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+      await screen.findByRole("button", { name: "Já fiz o login" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1000);
+      });
+      expect(estadosDe(container)).toEqual(["falhou", "aguardando"]);
+      expect(screen.getByText("Login não feito em 5 min")).toBeTruthy();
+      expect(chamadas(buscar, "/api/avisar")).toHaveLength(1);
+      expect(JSON.parse(chamadas(buscar, "/api/avisar")[0][1]?.body as string)).toEqual({ motivo: "login-tjpr-tempo" });
+      expect(chamadas(buscar, "/api/rotina/abrir")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resposta atrasada de uma execução antiga não mexe na nova", async () => {
+    let soltar: (r: Response) => void = () => undefined;
+    let n = 0;
+    simularServidor(ETAPAS_FICTICIAS, {
+      abrir: () => {
+        n++;
+        if (n === 1) return new Promise<Response>((r) => (soltar = r)) as unknown as Response;
+        return respostaJson({ abertas: [ETAPAS_FICTICIAS.etapas[0]], simulado: false });
+      },
+    });
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancelar rotina" }));
+    expect(screen.getByText(/podem abrir mesmo assim/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar rotina" }));
+    await waitFor(() => expect(estadosDe(container)).toEqual(["login", "aguardando"]));
+    await act(async () => {
+      soltar(respostaJson({ erro: "Resposta velha fictícia" }, 409));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("Resposta velha fictícia")).toBeNull();
+    expect(estadosDe(container)).toEqual(["login", "aguardando"]);
+  });
+
+  it("falha do aviso do Windows mostra aviso de erro próprio", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const buscar = simularServidor();
+      buscar.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === "/api/avisar") return respostaJson({ erro: "Falha fictícia" }, 500);
+        if (url === "/api/saude") return respostaJson({ ok: true });
+        if (url === "/api/etapas") return respostaJson(ETAPAS_FICTICIAS);
+        if (url === "/api/sessao") return respostaJson({ chave: "chave-ficticia" });
+        return respostaJson({ abertas: [ETAPAS_FICTICIAS.etapas[0]], simulado: false, corpo: init?.body });
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+      await screen.findByRole("button", { name: "Já fiz o login" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1000);
+      });
+      expect(screen.getByText("Não foi possível mostrar o aviso do Windows.")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("chave velha (403): busca outra e tenta uma única vez", async () => {
+    let sessoes = 0;
+    const buscar = simularServidor();
+    buscar.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/saude") return respostaJson({ ok: true });
+      if (url === "/api/etapas") return respostaJson(ETAPAS_FICTICIAS);
+      if (url === "/api/sessao") return respostaJson({ chave: ++sessoes === 1 ? "chave-velha" : "chave-nova" });
+      const chave = (init?.headers as Record<string, string>)["X-Painel-Chave"];
+      if (chave === "chave-velha") return respostaJson({ erro: "Chave recusada" }, 403);
+      return respostaJson({ abertas: [ETAPAS_FICTICIAS.etapas[0]], simulado: false });
+    });
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    await waitFor(() => expect(estadosDe(container)).toEqual(["login", "aguardando"]));
+    expect(chamadas(buscar, "/api/rotina/abrir")).toHaveLength(2);
+    expect(sessoes).toBe(2);
+  });
+
+  it("começa com os monitores de /api/etapas, sem passar por 2", async () => {
+    simularServidor({ ...ETAPAS_FICTICIAS, monitores: 1 });
+    render(<App />);
+    expect(screen.getByRole("button", { name: "1 monitor (tudo na principal)" }).getAttribute("aria-pressed")).toBe("true");
+    await screen.findByText("Atalho fictício um");
+    expect(screen.getByRole("button", { name: "1 monitor (tudo na principal)" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("clicar num atalho só gera um aviso, sem abrir site", async () => {

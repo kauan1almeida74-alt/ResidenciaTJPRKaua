@@ -1,7 +1,7 @@
 import json
 import re
 
-from domains.etapas import AVISO_SEM_CONFIG, etapas_publicas
+from domains.etapas import AVISO_CONFIG_INVALIDA, AVISO_SEM_CONFIG, etapas_publicas
 from tests.conftest import FIXTURES
 
 FICTICIO = FIXTURES / "acessos.ficticio.json"
@@ -61,14 +61,15 @@ def test_descarta_id_repetido_e_mantem_o_primeiro(tmp_path):
 
 
 def test_arquivo_ausente_ou_invalido(tmp_path):
-    vazio = {"monitores": 1, "etapas": [], "atalhos": [], "aviso": AVISO_SEM_CONFIG}
-    assert etapas_publicas(tmp_path / "nao-existe.json") == vazio
+    vazio = {"monitores": 1, "etapas": [], "atalhos": []}
+    assert etapas_publicas(tmp_path / "nao-existe.json") == {**vazio, "aviso": AVISO_SEM_CONFIG}
     quebrado = tmp_path / "quebrado.json"
     quebrado.write_text("{ isso não é json", encoding="utf-8")
-    assert etapas_publicas(quebrado) == vazio
+    assert etapas_publicas(quebrado) == {**vazio, "aviso": AVISO_CONFIG_INVALIDA}
     lista = tmp_path / "lista.json"
     lista.write_text("[]", encoding="utf-8")
-    assert etapas_publicas(lista) == vazio
+    assert etapas_publicas(lista) == {**vazio, "aviso": AVISO_CONFIG_INVALIDA}
+    assert AVISO_SEM_CONFIG != AVISO_CONFIG_INVALIDA
 
 
 def test_aceita_arquivo_com_bom(tmp_path):

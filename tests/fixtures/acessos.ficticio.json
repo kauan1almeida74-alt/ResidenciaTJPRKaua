@@ -4,7 +4,7 @@
   "email_institucional": "pessoa.ficticia@example.com",
   "titulo_painel": "Gabinete Fictício de Teste",
   "monitores": 2,
-  "espera_login_minutos": 5,
+  "perfil_chrome": "Perfil Ficticio 1",
   "etapas": [
     { "id": "tjpr-login", "nome": "Login fictício", "url": "https://example.com/login?state=abc", "tela": "principal" },
     { "id": "pasta", "nome": "Pasta fictícia", "url": "https://example.com/pasta", "pasta_esperada": "Teste", "tela": "secundaria" },
