@@ -23,8 +23,21 @@ perfil-navegador/
 logs/
 *.log
 
-# Node
+# Node e front-end (React + Vite)
 node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+frontend/coverage/
+.vite/
+
+# Python (FastAPI)
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
 
 # Configurações locais do Claude Code
 .claude/settings.local.json

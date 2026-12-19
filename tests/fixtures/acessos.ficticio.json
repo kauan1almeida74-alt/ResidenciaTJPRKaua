@@ -1,0 +1,22 @@
+{
+  "_aviso": "Dados fictícios só para teste.",
+  "usuario_tjpr": "USUARIO_FICTICIO",
+  "email_institucional": "pessoa.ficticia@example.com",
+  "titulo_painel": "Gabinete Fictício de Teste",
+  "monitores": 2,
+  "espera_login_minutos": 5,
+  "etapas": [
+    { "id": "tjpr-login", "nome": "Login fictício", "url": "https://example.com/login?state=abc", "tela": "principal" },
+    { "id": "pasta", "nome": "Pasta fictícia", "url": "https://example.com/pasta", "pasta_esperada": "Teste", "tela": "secundaria" },
+    { "id": "sem-tela", "nome": "Etapa sem tela", "url": "https://example.com/x" },
+    { "id": "tela-estranha", "nome": "Tela estranha", "tela": "terceira" },
+    { "id": "", "nome": "Sem id" },
+    { "id": "sem-nome" },
+    "texto solto",
+    { "id": 7, "nome": "Id numérico" }
+  ],
+  "atalhos": [
+    { "id": "intranet", "nome": "Intranet fictícia", "url": "https://example.com/intranet", "tela": "principal" },
+    { "id": "email", "nome": "E-mail fictício", "url": "https://example.com/correio", "tela": "secundaria" }
+  ]
+}

@@ -1,4 +1,55 @@
-# Plugin "rotina"
+# Automação do Gabinete (Residência TJPR)
+
+Sistema local para a rotina de trabalho no gabinete: um painel em `http://127.0.0.1:8780` com atalhos, a rotina de abertura numa linha do tempo e avisos. Visual: Opção B, "Institucional claro".
+
+Por enquanto a rotina é **simulada**: o painel mostra os estados das etapas, mas não abre nenhum site nem faz login. A automação real (Playwright) vem depois.
+
+## Pilha
+
+- Back-end: Python 3.13 com FastAPI e Uvicorn (`main.py`, `core/`, `domains/`, `routers/`, testes em `tests/`).
+- Front-end: React + Vite + TypeScript em `frontend/`, testes com Vitest.
+- Detalhes da estrutura e da segurança: `docs/arquitetura.md`.
+
+## Preparar (uma vez)
+
+Na pasta do projeto, no PowerShell:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe" -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+npm --prefix frontend install
+Copy-Item config\acessos.exemplo.json config\acessos.local.json
+```
+
+Depois preencha `config/acessos.local.json` (usuário, e-mail, links e, se quiser, `titulo_painel` e a lista `atalhos`). Esse arquivo fica fora do Git.
+
+## Usar
+
+Dê dois cliques em `iniciar-painel.cmd`. Ele compila o front-end na primeira vez, abre o navegador e sobe o servidor. Para parar, feche a janela preta.
+
+## Desenvolver
+
+1. Back-end: `.venv\Scripts\python.exe main.py`
+2. Front-end com recarga automática: `npm run dev` (abre em `http://127.0.0.1:5173` e repassa `/api` para o back-end).
+3. Depois de mudar o front-end: `npm run build`.
+
+Testes, um arquivo por vez e só com dados fictícios:
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests/test_etapas.py
+```
+
+```powershell
+cd frontend; npx vitest run src/rotina.test.ts
+```
+
+## OneDrive
+
+A pasta está no OneDrive. O `.gitignore` deixa `.venv/`, `frontend/node_modules/` e `frontend/dist/` fora do Git, mas o OneDrive sincroniza essas pastas (milhares de arquivos). Se incomodar, marque-as no OneDrive para não sincronizar ou mova o projeto para fora do OneDrive.
+
+---
+
+# Plugin "rotina" (estudos)
 
 Estudos para TRT, advocacia e organização pessoal no Claude Code.
 

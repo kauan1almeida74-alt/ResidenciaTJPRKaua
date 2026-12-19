@@ -2,6 +2,7 @@
   "_aviso": "Copie para config/acessos.local.json e preencha. O arquivo .local.json fica fora do Git.",
   "usuario_tjpr": "SEU_USUARIO_TJPR (CPF, só números)",
   "email_institucional": "SEU_EMAIL_INSTITUCIONAL",
+  "titulo_painel": "TÍTULO DO CABEÇALHO DO PAINEL (opcional)",
   "monitores": 1,
   "espera_login_minutos": 5,
   "etapas": [
@@ -57,6 +58,74 @@
       "nome": "Trello do gabinete",
       "url": "COLE_O_LINK_AQUI",
       "tela": "principal"
+    }
+  ],
+  "atalhos": [
+    {
+      "id": "intranet",
+      "nome": "Intranet TJPR",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "sharepoint",
+      "nome": "SharePoint (pasta gabinete)",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "planilha-gabinete",
+      "nome": "Planilha Gabinete",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "planilha-correcoes",
+      "nome": "Planilha de correções",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "teams",
+      "nome": "Teams",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "outlook",
+      "nome": "E-mail institucional (Outlook)",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "emap",
+      "nome": "EMAP",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "projudi",
+      "nome": "Projudi",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "siga",
+      "nome": "SIGA Comunicados",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "eproc",
+      "nome": "Curso EPROC",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "trello",
+      "nome": "Trello",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
     }
   ]
 }

@@ -37,9 +37,19 @@ Os 17 agentes ficam em `.claude/agents/`. Use-os em trabalho de sistema (código
 
 Peça aprovação ao usuário antes de: chamar o `arquiteto`; abrir mais de 3 agentes em paralelo; instalar programa ou pacote; fazer push ou abrir PR; qualquer ação em sistema externo além de navegar, filtrar e ordenar.
 
+## Painel local
+
+Pilha: FastAPI (Python, `.venv` na raiz) e React + Vite + TypeScript em `frontend/`. Visual: Opção B, "Institucional claro". Estrutura em `docs/arquitetura.md`.
+
+- Só em `127.0.0.1:8780`. O back-end recusa Host diferente de `127.0.0.1:8780` e `localhost:8780` e qualquer método que não seja GET. Não mude para `0.0.0.0` nem abra CORS.
+- `/api/etapas` devolve só `id`, `nome` e `tela` de etapas e atalhos (mais `monitores` e o `titulo` opcional, vindo de `titulo_painel`). Nunca usuário, e-mail nem links.
+- A rotina no painel ainda é **simulada** (`frontend/src/rotina.ts`): não abre site nenhum. A automação real (Playwright) entra depois, com o `implementador`.
+- Subir: `iniciar-painel.cmd`. Desenvolvimento: suba o back-end (`.venv\Scripts\python.exe main.py`) e depois `npm run dev` (Vite em `127.0.0.1:5173`, com proxy de `/api`).
+- Testes, um arquivo por vez: `.venv\Scripts\python.exe -m pytest tests/test_etapas.py` e, em `frontend/`, `npx vitest run src/rotina.test.ts`.
+
 ## Telas
 
-A rotina é escrita para dois monitores (`tela`: `principal` ou `secundaria` em `config/acessos.local.json`). Com um monitor só, as janelas da tela secundária ficam na principal (`scripts/posicionar-janela.ps1`).
+A rotina é escrita para dois monitores (`tela`: `principal` ou `secundaria` em `config/acessos.local.json`). Com um monitor só, as janelas da tela secundária ficam na principal (`scripts/posicionar-janela.ps1`). O seletor "1 monitor / 2 monitores" do painel segue a mesma regra.
 
 ## Segurança jurídica
 
