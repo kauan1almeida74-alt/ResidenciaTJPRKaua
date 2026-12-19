@@ -1,0 +1,13 @@
+#!/bin/sh
+# Bloqueia mensagem de commit com dado pessoal ou link interno (LGPD).
+. "$(dirname "$0")/padroes.sh"
+msg=$(grep -v '^#' "$1")
+printf '%s\n' "$PADROES" | while IFS='|' read -r rotulo regex; do
+  [ -z "$regex" ] && continue
+  achados=$(printf '%s\n' "$msg" | grep -E -i -- "$regex")
+  if [ "$rotulo" = "e-mail" ]; then achados=$(printf '%s\n' "$achados" | grep -v -E -i "$EMAILS_LIBERADOS"); fi
+  if [ -n "$(printf '%s' "$achados" | sed '/^$/d')" ]; then
+    echo "LGPD: a mensagem do commit tem $rotulo. Commit bloqueado."; exit 1
+  fi
+done || exit 1
+exit 0

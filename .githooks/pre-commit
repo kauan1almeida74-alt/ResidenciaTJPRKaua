@@ -1,0 +1,33 @@
+#!/bin/sh
+# Bloqueia commit com dado pessoal, credencial ou link interno (LGPD). Ver CLAUDE.md.
+. "$(dirname "$0")/padroes.sh"
+falhou=0
+
+# 1) Arquivos que nunca entram
+arquivos=$(git diff --cached --name-only --diff-filter=ACMR)
+proibidos=$(printf '%s\n' "$arquivos" | grep -E -i '\.(xlsx|xls|xlsm|csv|tsv|har|log)$|(^|/)\.env($|\.)|\.local\.json$|(^|/)(\.playwright-mcp|saidas|perfil-navegador|logs)/|storage.?state|(^|/)Regras\.txt$')
+if [ -n "$proibidos" ]; then
+  echo "LGPD: estes arquivos não podem ir para o Git:"; printf '  %s\n' $proibidos; falhou=1
+fi
+
+# 2) Conteúdo adicionado
+adicionado=$(git diff --cached -U0 --no-color --diff-filter=ACMR -- . ':(exclude).githooks/padroes.sh' | grep -E '^\+' | grep -v -E '^\+\+\+ ')
+printf '%s\n' "$PADROES" | while IFS='|' read -r rotulo regex; do
+  [ -z "$regex" ] && continue
+  achados=$(printf '%s\n' "$adicionado" | grep -E -i -- "$regex")
+  if [ "$rotulo" = "e-mail" ]; then achados=$(printf '%s\n' "$achados" | grep -v -E -i "$EMAILS_LIBERADOS"); fi
+  achados=$(printf '%s\n' "$achados" | sed '/^$/d')
+  if [ -n "$achados" ]; then
+    n=$(printf '%s\n' "$achados" | wc -l | tr -d ' ')
+    echo "LGPD: $rotulo encontrado em $n linha(s) adicionada(s)."
+    exit 1
+  fi
+done || falhou=1
+
+if [ "$falhou" -ne 0 ]; then
+  echo ""
+  echo "Commit bloqueado. Tire o dado do arquivo (use config/acessos.local.json) e tente de novo."
+  echo "Para ver onde está: git diff --cached"
+  exit 1
+fi
+exit 0

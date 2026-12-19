@@ -1,0 +1,30 @@
+# LGPD: dados pessoais, credenciais e links internos ficam só no computador.
+config/*.local.json
+*.local.json
+.env
+.env.*
+!.env.example
+Regras.txt
+
+# Planilhas e exportações
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.tsv
+~$*
+
+# Navegador, prints e saídas da automação
+.playwright-mcp/
+saidas/
+perfil-navegador/
+*.har
+*storage*state*.json
+logs/
+*.log
+
+# Node
+node_modules/
+
+# Configurações locais do Claude Code
+.claude/settings.local.json

@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+        "-y",
+        "@playwright/mcp@0.0.88",
+        "--extension",
+        "--browser", "chrome",
+        "--session-name", "Gabinete",
+        "--session-color", "blue",
+        "--output-dir", ".playwright-mcp",
+        "--redact-url-params", "state,nonce,code,code_challenge,session_state,access_token,id_token"
+      ]
+    }
+  }
+}

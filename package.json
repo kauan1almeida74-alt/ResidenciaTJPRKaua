@@ -1,0 +1,12 @@
+{
+  "name": "gabinete-automacao",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Painel local e automações da rotina do gabinete.",
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "start": "node app/server.js",
+    "test": "node --test app/"
+  },
+  "engines": { "node": ">=20" }
+}
