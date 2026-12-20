@@ -33,6 +33,7 @@ ESPERA_PAGINA_S = 12  # quanto o script espera a página de login carregar e o C
 LIMITE_S = 20.0  # o processo é encerrado depois disso (o script costuma terminar antes)
 
 CLICADO = "clicado"
+JA_LOGADO = "ja-logado"
 # Palavras que o script pode devolver e o aviso (texto fixo) de cada uma.
 MOTIVOS: dict[str, str] = {
     "outra-pagina": "A janela do login não ficou na página de login do TJPR (talvez já esteja logado); ENTRAR não foi apertado.",
@@ -66,7 +67,7 @@ def resultado(saida: str) -> str:
     """Última linha não vazia da saída, se for uma palavra conhecida; senão, "erro"."""
     linhas = [linha.strip() for linha in saida.splitlines() if linha.strip()]
     palavra = linhas[-1] if linhas else ""
-    return palavra if palavra == CLICADO or palavra in MOTIVOS else "erro"
+    return palavra if palavra in (CLICADO, JA_LOGADO) or palavra in MOTIVOS else "erro"
 
 
 def apertar_entrar(janela: int, rodar: Callable[[list[str], float], str] = _rodar_oculto) -> bool:
@@ -84,5 +85,8 @@ def apertar_entrar(janela: int, rodar: Callable[[list[str], float], str] = _roda
     if palavra == CLICADO:
         log.info("ENTRAR acionado na página de login do TJPR.")
         return True
+    if palavra == JA_LOGADO:
+        log.info("Janela do login já estava autenticada na intranet do TJPR; ENTRAR não foi apertado.")
+        return False
     log.warning(MOTIVOS[palavra])
     return False

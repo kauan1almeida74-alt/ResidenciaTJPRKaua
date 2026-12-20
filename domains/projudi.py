@@ -263,6 +263,20 @@ def botoes_com_nome(pagina: Pagina, nome: str) -> list[No]:
     return [n for n in pagina.com_papel("button", "link") if normalizar(n.nome) == alvo]
 
 
+def _ja_no_orgao(pagina: Pagina, orgao: str) -> bool:
+    """True só quando a aba já abriu direto na mesa do órgão configurado (sem lista de órgãos)."""
+    if not titulos_despacho(pagina) or link_do_orgao(pagina, orgao) is not None:
+        return False
+    alvo = normalizar(orgao)
+    if not alvo:
+        return False
+    padrao = re.compile(rf"(?<![a-z0-9]){re.escape(alvo)}(?![a-z0-9])")
+    return any(
+        n.texto and not (n.papel == "option" and not n.selecionado) and padrao.search(normalizar(n.texto))
+        for n in pagina.nos
+    )
+
+
 def tem_texto(pagina: Pagina, texto: str) -> bool:
     alvo = normalizar(texto)
     return any(alvo in normalizar(n.texto) for n in pagina.nos if n.texto)
@@ -456,8 +470,8 @@ class Passos:
         if self.prazo is None:
             self.prazo = self._relogio() + self.limites.teto_s
         self._abrir_aba()
-        self._passo1_entrar()
-        self._passo2_orgao()
+        if self._passo1_entrar() != "despacho":
+            self._passo2_orgao()
         self._passo3_despacho()
         self._passo4_selects()
         self._passo5_filtrar()
@@ -491,7 +505,7 @@ class Passos:
         return Falha(FALHA_PASSO.format(n=self.passo, nome=NOMES_PASSOS[self.passo]))
 
     def _no_projudi(self, pagina: Pagina) -> bool:
-        return pagina.esquema == self.alvo.esquema and pagina.host == self.alvo.host
+        return pagina.esquema == self.alvo.esquema and (pagina.host == self.alvo.host or pagina.host in self.alvo.hosts_quadro)
 
     def _host_quadro_ok(self, base: str) -> bool:
         try:
@@ -605,14 +619,16 @@ class Passos:
         except Falha as falha:
             raise falha if falha.mensagem == TETO else Falha(ABA_INCERTA) from None
 
-    def _passo1_entrar(self) -> None:
+    def _passo1_entrar(self) -> str:
         self.passo = 1
         clicou = False
 
         def pronto(pagina: Pagina):
             nonlocal clicou
+            if _ja_no_orgao(pagina, self.cfg.orgao_julgador):
+                return "despacho"  # já direto na mesa do órgão configurado
             if link_do_orgao(pagina, self.cfg.orgao_julgador) is not None or tem_texto(pagina, "Órgãos julgadores recursais"):
-                return True  # já dentro
+                return "orgaos"  # já dentro na lista de órgãos
             links = links_entrar(pagina)
             if len(links) > 1:
                 raise self._falha()
@@ -621,7 +637,8 @@ class Passos:
                 clicou = True
             return None
 
-        self._esperar(pronto, self.limites.entrar_s)
+        _pagina, destino = self._esperar(pronto, self.limites.entrar_s)
+        return destino
 
     def _passo2_orgao(self) -> None:
         self.passo = 2
