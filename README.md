@@ -85,18 +85,18 @@ Neste computador o comando `claude` não foi encontrado, então o plugin foi reg
 
 | Agente | Modelo | Papel |
 |---|---|---|
-| leitor | Haiku | ler volume |
-| redator | Sonnet (esforço baixo) | produzir lotes e rascunhos |
-| conferente | Sonnet (esforço médio) | checar fonte oficial |
-| corretor | Opus | corrigir discursiva e peça |
+| leitor | Gemini Helium Medium (`gemini-helium-medium`) | ler volume |
+| redator | Gemini Helium Medium (`gemini-helium-medium`) | produzir lotes e rascunhos |
+| conferente | Gemini Helium High (`gemini-helium-high`) | checar fonte oficial |
+| corretor | Gemini Neon High (`gemini-4-neon-high`) | corrigir discursiva e peça |
 
 ## Economia
 
-- Use Sonnet como modelo da conversa.
+- Use Gemini Helium (Medium ou High, conforme a complexidade) para execução e Gemini Neon (Medium ou High) para implementar e revisar.
 - Tarefa pequena é feita direto: cada subagente começa do zero e custa para se situar.
 - Um assunto por conversa; o histórico fica nos arquivos `estudos/` e `pessoal/`.
 - PDF sempre por trecho ou tema.
-- Opus só em discursiva e em documento que vai ser enviado.
+- Gemini Neon High só em discursiva e em documento que vai ser enviado.
 
 ## O que veio do Simpress
 

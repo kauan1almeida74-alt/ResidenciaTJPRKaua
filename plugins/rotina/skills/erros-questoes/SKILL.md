@@ -1,6 +1,8 @@
 ---
 name: erros-questoes
 description: Analisa questões erradas no Qconcursos ou no Estratégia, explica o motivo e registra no caderno de erros. Use quando colar questões ou um resultado do dia.
+model: gemini-helium-medium
+effort: medium
 ---
 
 # Caderno de erros

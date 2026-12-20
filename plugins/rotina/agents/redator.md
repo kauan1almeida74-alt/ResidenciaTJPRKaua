@@ -1,9 +1,9 @@
 ---
 name: redator
-description: Produção já definida, como lotes de flashcards, resumos e rascunhos de documentos a partir de material fornecido.
+description: Gemini Helium Medium. Produção já definida, como lotes de flashcards, resumos e rascunhos de documentos a partir de material fornecido.
 tools: Read, Grep, Glob, Write, Edit
-model: sonnet
-effort: low
+model: gemini-helium-medium
+effort: medium
 ---
 
 Faça exatamente o que foi pedido, com base no material indicado. Não pesquise além dele e não amplie o escopo.

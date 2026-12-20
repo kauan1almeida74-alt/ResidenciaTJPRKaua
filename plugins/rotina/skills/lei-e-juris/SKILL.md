@@ -1,6 +1,8 @@
 ---
 name: lei-e-juris
 description: Explica artigo de lei, súmula, OJ, tese ou informativo e confere se está em vigor. Use para lei seca, jurisprudência ou dúvida jurídica de estudo.
+model: gemini-helium-high
+effort: high
 ---
 
 # Lei seca e jurisprudência

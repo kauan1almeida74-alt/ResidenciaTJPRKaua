@@ -1,6 +1,8 @@
 ---
 name: revisao-semana
 description: Faz o balanço da semana de estudo, trabalho e compromissos pessoais e define as prioridades da próxima. Use no fechamento ou na abertura da semana.
+model: gemini-helium-medium
+effort: medium
 ---
 
 # Revisão da semana

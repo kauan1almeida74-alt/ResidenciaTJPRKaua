@@ -1,6 +1,8 @@
 ---
 name: discursiva
 description: Propõe ou corrige a questão discursiva do dia para concursos de TRT. Use para treinar ou corrigir redação discursiva.
+model: gemini-4-neon-medium
+effort: medium
 ---
 
 # Discursiva

@@ -1,6 +1,8 @@
 ---
 name: rotina-abertura-gabinete
 description: Abre os sistemas do dia do gabinete com o Playwright MCP (Intranet TJPR com código de uso único, SharePoint, planilhas, Projudi e Trello), cada um na tela certa. Use quando o usuário pedir para abrir a rotina, iniciar o dia ou abrir os sistemas do gabinete.
+model: gemini-helium-high
+effort: high
 ---
 
 # Rotina de abertura do gabinete

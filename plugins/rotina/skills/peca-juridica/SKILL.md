@@ -1,6 +1,8 @@
 ---
 name: peca-juridica
 description: Rascunha ou revisa peça, parecer, contrato, notificação ou e-mail do trabalho de advocacia. Use para redigir ou revisar documento jurídico profissional.
+model: gemini-4-neon-medium
+effort: medium
 ---
 
 # Documento jurídico

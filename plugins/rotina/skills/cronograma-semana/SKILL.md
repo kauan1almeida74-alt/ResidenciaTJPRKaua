@@ -1,6 +1,8 @@
 ---
 name: cronograma-semana
 description: Monta ou ajusta o cronograma semanal de estudos para TRT, pelos pilares e horários disponíveis. Use para planejar a semana ou o dia de estudo, ou repor atraso.
+model: gemini-helium-medium
+effort: medium
 ---
 
 # Cronograma da semana
