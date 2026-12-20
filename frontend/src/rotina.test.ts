@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ESPERA_LOGIN_S, ID_ETAPA_LOGIN, MAX_AVISOS, concluidas, formatarTempo, painelInicial, reduzir, type EtapaRotina, type Painel } from "./rotina";
+import { ESPERA_LOGIN_S, ID_ETAPA_LOGIN, MAX_AVISOS, PEDIDO_LOGIN_SEM_ENTRAR, concluidas, formatarTempo, painelInicial, reduzir, type EtapaRotina, type Painel } from "./rotina";
 
 const ETAPAS: EtapaRotina[] = [
   { id: "tjpr-login", nome: "Login fictício", esperaLogin: true, pedidoLogin: "Digite o código" },
@@ -21,9 +21,10 @@ function tiques(p: Painel, n: number): Painel {
   return p;
 }
 
-function esperando(): Painel {
+/** Login pedido; por padrão, o painel apertou ENTRAR (falta só o código). */
+function esperando(entrar = true): Painel {
   const p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
-  return reduzir(p, { tipo: "loginPedido", hora: H, agora: T0 });
+  return reduzir(p, { tipo: "loginPedido", hora: H, agora: T0, entrar });
 }
 
 function confirmado(): Painel {
@@ -52,6 +53,25 @@ describe("rotina real: redutor", () => {
     expect(p.notas[0]).toBe("Digite o código · 5:00 restantes");
     expect(p.avisos[0].texto).toContain("Já fiz o login");
     expect(p.avisos[0].texto).not.toMatch(/simula/i);
+  });
+
+  it("com ENTRAR apertado, pede só o código de uso único", () => {
+    const p = esperando(true);
+    expect(p.entrar).toBe(true);
+    expect(p.avisos[0].texto).toContain("apertou ENTRAR");
+    expect(p.avisos[0].texto).toContain("Digite o código de uso único");
+  });
+
+  it("sem ENTRAR apertado, pede o login e o código, também a cada tique", () => {
+    const p = esperando(false);
+    expect(p.entrar).toBe(false);
+    expect(p.notas[0]).toBe(`${PEDIDO_LOGIN_SEM_ENTRAR} · 5:00 restantes`);
+    expect(p.avisos[0].texto).toContain("Faça o login e o código de uso único");
+    expect(p.avisos[0].texto).not.toContain("ENTRAR");
+    expect(tiques(p, 1).notas[0]).toBe(`${PEDIDO_LOGIN_SEM_ENTRAR} · 4:59 restantes`);
+    // Sem o campo `entrar` (servidor antigo), vale "não apertou".
+    const semCampo = reduzir(reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H }), { tipo: "loginPedido", hora: H, agora: T0 });
+    expect(semCampo.entrar).toBe(false);
   });
 
   it("conta o tempo e, sem o clique, falha com a nota e pede o aviso", () => {

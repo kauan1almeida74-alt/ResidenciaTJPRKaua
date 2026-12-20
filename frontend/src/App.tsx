@@ -111,7 +111,7 @@ export function App() {
       const monitoresUsados = monitoresRef.current;
       const r = await comChaveDaSessao((chave) => abrirRotina("login", monitoresUsados, chave));
       if (numero !== execucaoRef.current) return;
-      despachar({ tipo: "loginPedido", hora: horaAgora(), agora: Date.now() });
+      despachar({ tipo: "loginPedido", hora: horaAgora(), agora: Date.now(), entrar: r.entrar });
       avisarTeste(r.simulado);
     } catch (e) {
       if (numero === execucaoRef.current) falhar(e);

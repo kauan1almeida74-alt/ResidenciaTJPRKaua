@@ -101,7 +101,7 @@ describe("painel", () => {
 
     await waitFor(() => expect(estadosDe(container)).toEqual(["login", "aguardando"]));
     expect((screen.getByRole("button", { name: "Iniciar rotina" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/A Intranet abriu no Chrome/)).toBeTruthy();
+    expect(screen.getByText(/A Intranet abriu no Chrome\. Faça o login/)).toBeTruthy();
     expect(screen.queryByText(/simulação/i)).toBeNull();
     const [, init] = chamadas(buscar, "/api/rotina/abrir")[0];
     expect(JSON.parse(init?.body as string)).toEqual({ grupo: "login", monitores: 2 });
@@ -115,6 +115,17 @@ describe("painel", () => {
     expect(chamadas(buscar, "/api/rotina/abrir")).toHaveLength(2);
     expect(screen.getByText(/2 de 2 concluídas/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Iniciar rotina" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("quando o servidor apertou ENTRAR, a tela pede só o código de uso único", async () => {
+    simularServidor(ETAPAS_FICTICIAS, {
+      abrir: (corpo) => respostaJson({ abertas: corpo.grupo === "login" ? [ETAPAS_FICTICIAS.etapas[0]] : [], simulado: false, entrar: true }),
+    });
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    await waitFor(() => expect(estadosDe(container)).toEqual(["login", "aguardando"]));
+    expect(screen.getByText(/^A Intranet abriu no Chrome e o painel apertou ENTRAR com a senha salva\. Digite o código de uso único/)).toBeTruthy();
+    expect(screen.queryByText(/Faça o login e o código/)).toBeNull();
   });
 
   it("mostra o aviso de modo de teste e a mensagem de erro do servidor", async () => {

@@ -26,17 +26,15 @@ As ferramentas são só `mcp__playwright__*`, no modo extensão (Chrome do usuá
 
 ## Etapas
 
-1. **Login TJPR** (`tjpr-login`). Abra `url` (www.tjpr.jus.br).
-   - Se aparecer "Perfil do usuário" (já logado), clique em "INTRANET TJPR" e conclua.
-   - Senão, clique em "INTRANET TJPR" (canto superior direito). Em "Informe seu usuário", preencha `usuario_tjpr` se estiver vazio. Se o campo "Senha" já estiver preenchido pelo navegador, clique em "ENTRAR".
+1. **Login TJPR** (`tjpr-login`). Abra `url`: é o endereço do botão "INTRANET TJPR", que leva direto à tela de login.
+   - Se abrir a Intranet já logada, conclua.
+   - Em "Informe seu usuário", preencha `usuario_tjpr` se estiver vazio. Se o campo "Senha" já estiver preenchido pelo navegador, clique em "ENTRAR" (aprovado em 19/12/2026).
    - Na tela "Código de uso único", espere o usuário digitar. A etapa termina quando sair dessa tela. Tempo esgotado: aviso "Você não fez o login no TJPR".
-   - `url_reserva` (link longo do SSO) só se o site principal não abrir. Ele traz códigos de uso único e costuma terminar em página em branco.
-2. **SharePoint** (`sharepoint`). Abra `url`. Se pedir login da Microsoft, preencha `email_institucional`, clique em "Avançar" e espere o usuário. Se aparecer "Continuar conectado?", clique em "Sim".
-3. **Pasta General** (`sharepoint-general`). Abra `url`. Confira com `browser_find` se a trilha da pasta termina em `pasta_esperada`. Se não terminar, ou se a página disser que não encontrou, avise "O caminho da pasta General mudou. Corrija o link". Pare aí.
-4. **Pasta Kauan** (`sharepoint-kauan`). Mesma regra da etapa 3, com o próprio `pasta_esperada`.
-5. **Planilha Gabinete** (`planilha-gabinete`). Use a aba já aberta com essa planilha, se houver; senão, abra `url`. Nas abas do rodapé, ache a de mês e ano mais recentes pelo nome (ex.: "DEZEMBRO 26" vem depois de "NOVEMBRO 26"), não pela posição, e clique nela. Se pedir login do Google, espere o usuário.
-6. **Segunda planilha** (`planilha-2`). Mesma regra da aba já aberta. Abra e pare.
-7. **Projudi** (`projudi`). As telas ficam dentro de quadros internos (iframes): ali `browser_wait_for` com texto não encontra nada, então use `browser_find` para achar e conferir os elementos.
+2. **Pasta General** (`sharepoint-general`). Abra `url`. Se pedir login da Microsoft, preencha `email_institucional`, clique em "Avançar" e espere o usuário. Se aparecer "Continuar conectado?", clique em "Sim". Confira com `browser_find` se a trilha da pasta termina em `pasta_esperada`. Se não terminar, ou se a página disser que não encontrou, avise "O caminho da pasta General mudou. Corrija o link". Pare aí.
+3. **Pasta Kauan** (`sharepoint-kauan`). Mesma conferência da etapa 2, com o próprio `pasta_esperada`.
+4. **Planilha Gabinete** (`planilha-gabinete`). Use a aba já aberta com essa planilha, se houver; senão, abra `url`. Nas abas do rodapé, ache a de mês e ano mais recentes pelo nome (ex.: "DEZEMBRO 26" vem depois de "NOVEMBRO 26"), não pela posição, e clique nela. Se pedir login do Google, espere o usuário.
+5. **Segunda planilha** (`planilha-2`). Mesma regra da aba já aberta. Abra e pare.
+6. **Projudi** (`projudi`). As telas ficam dentro de quadros internos (iframes): ali `browser_wait_for` com texto não encontra nada, então use `browser_find` para achar e conferir os elementos.
    1. Abra `url` e clique em "Magistrados, Servidores" (login único do TJPR).
    2. Em "Órgãos julgadores recursais", clique em `orgao_julgador`.
    3. No quadro "Despacho Inicial", clique no primeiro número entre parênteses (muda todo dia).
@@ -44,7 +42,7 @@ As ferramentas são só `mcp__playwright__*`, no modo extensão (Chrome do usuá
    5. Role até o botão "Filtrar" e clique.
    6. Clique no cabeçalho "Recebimento" e espere a página recarregar. Clique de novo. Para conferir a ordem sem imagem, olhe o link "Recebimento": se ele termina em `'ASC'`, a ordem atual já é decrescente (seta para baixo). Se não, clique mais uma vez. Pare aí.
    Na resposta, informe só quantos registros foram encontrados.
-8. **Trello** (`trello`). Abra `url`. Se já estiver logado, conclua; senão, espere o login do usuário. Tempo esgotado: aviso "Você não fez o login no Trello".
+7. **Trello** (`trello`). Abra `url`. Se já estiver logado, conclua; senão, espere o login do usuário. Tempo esgotado: aviso "Você não fez o login no Trello".
 
 ## Fim
 

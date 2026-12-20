@@ -177,7 +177,10 @@ def test_corpo_no_limite_e_aceito(cliente):
 def test_login_abre_so_a_etapa_tjpr_login(sistema, cliente, real):
     resposta = _post(cliente, ABRIR, {"grupo": "login", "monitores": 2})
     assert resposta.status_code == 200
-    assert resposta.json() == {"abertas": [{"id": "tjpr-login", "nome": "Login fictício", "tela": "principal"}], "simulado": False}
+    assert resposta.json() == {
+        "abertas": [{"id": "tjpr-login", "nome": "Login fictício", "tela": "principal"}], "simulado": False, "entrar": True,
+    }
+    assert sistema.entradas == [101]  # ENTRAR falso, só na janela nova
     assert len(sistema.comandos) == 1
     comando = sistema.comandos[0]
     assert "--new-window" in comando and "--profile-directory=Perfil Ficticio 1" in comando
@@ -216,6 +219,25 @@ def test_simulacao_nao_abre_nada(sistema, cliente):
     assert resposta.status_code == 200
     assert resposta.json()["simulado"] is True
     assert sistema.comandos == []
+
+
+def test_simulacao_nao_abre_nem_aperta_entrar(sistema, cliente):
+    resposta = _post(cliente, ABRIR, {"grupo": "login", "monitores": 1})
+    assert resposta.status_code == 200
+    assert resposta.json()["simulado"] is True and resposta.json()["entrar"] is False
+    assert sistema.comandos == [] and sistema.entradas == []
+
+
+def test_entrar_nao_acionado_aparece_na_resposta(pasta_front, real):
+    sistema = Sistema(entrar_responde=False)
+    resposta = _post(novo_cliente(sistema, pasta_front), ABRIR, {"grupo": "login", "monitores": 1})
+    assert resposta.status_code == 200 and resposta.json()["entrar"] is False
+
+
+def test_demais_nao_aperta_entrar(sistema, cliente, real):
+    resposta = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1})
+    assert resposta.json()["entrar"] is False
+    assert sistema.entradas == []
 
 
 def test_sem_configuracao_da_409(sistema, pasta_front, tmp_path, real):

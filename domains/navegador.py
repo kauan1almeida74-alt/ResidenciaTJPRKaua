@@ -1,7 +1,9 @@
 """Abertura real dos links da rotina no Chrome do usuário.
 
 Regras (CLAUDE.md, "Sistemas externos" e "LGPD"):
-- Só abre páginas: nunca digita, clica, envia nem altera nada.
+- Só abre páginas: nunca digita, envia nem altera nada. A única exceção, aprovada pelo usuário em
+  2026-12-19, é apertar uma vez o botão ENTRAR do login do TJPR na janela que o grupo `login`
+  acabou de abrir (ver `domains/entrar.py` e `scripts/clicar-entrar.ps1`).
 - As URLs vêm só de `config/acessos.local.json`, pelo `id` da etapa; nunca do pedido. Só `https://`.
 - O Chrome é chamado com lista de argumentos (sem shell).
 - Nada de URL, usuário ou e-mail em log, resposta ou mensagem de erro.
@@ -22,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from domains import entrar as entrar_tjpr
 from domains import janelas
 from domains.etapas import item_publico
 
@@ -80,6 +83,7 @@ class Plano:
     perfil: str
     janelas: tuple[Janela, ...]
     abas: tuple[Aba, ...]  # na ordem da configuração
+    entrar: bool = False  # apertar ENTRAR na janela aberta (só no grupo `login`)
 
 
 def url_segura(url: Any) -> str | None:
@@ -143,7 +147,7 @@ def planejar(config: Mapping[str, Any], grupo: str) -> Plano:
         login = [aba for aba in abas if aba.id == ID_LOGIN]
         if not login:
             raise SemConfiguracao("A etapa de login do TJPR não está configurada com um link https.")
-        return Plano(perfil, (Janela(login[0].tela, (login[0],)),), (login[0],))
+        return Plano(perfil, (Janela(login[0].tela, (login[0],)),), (login[0],), entrar=True)
     demais = [aba for aba in abas if aba.id != ID_LOGIN]
     if not demais:
         raise SemConfiguracao("Nenhuma outra etapa está configurada com um link https.")
@@ -185,6 +189,7 @@ class LancadorChrome:
         janelas_chrome: Callable[[str], set[int]] = janelas.janelas_do_chrome,
         esperar_nova: Callable[[str, set[int]], int | None] = janelas.esperar_janela_nova,
         mover: Callable[[int, janelas.Area], bool] = janelas.mover_e_maximizar,
+        apertar_entrar: Callable[[int], bool] = entrar_tjpr.apertar_entrar,
         espera_trava_s: float = ESPERA_TRAVA_S,
     ):
         self.localizar = localizar
@@ -193,10 +198,12 @@ class LancadorChrome:
         self.janelas_chrome = janelas_chrome
         self.esperar_nova = esperar_nova
         self.mover = mover
+        self.apertar_entrar = apertar_entrar
         self.espera_trava_s = espera_trava_s
         self._trava = threading.Lock()
 
-    def abrir(self, plano: Plano, monitores: int) -> None:
+    def abrir(self, plano: Plano, monitores: int) -> bool:
+        """Abre as janelas do plano. Devolve True só se o ENTRAR do login foi acionado."""
         chrome = self.localizar()
         if not chrome:
             raise ChromeNaoEncontrado("Chrome não encontrado neste computador.")
@@ -205,26 +212,33 @@ class LancadorChrome:
         if not self._trava.acquire(timeout=self.espera_trava_s):
             raise RotinaEmAndamento("Rotina já em andamento.")
         try:
-            self._abrir_janelas(chrome, plano, monitores)
+            return self._abrir_janelas(chrome, plano, monitores)
         finally:
             self._trava.release()
 
-    def _abrir_janelas(self, chrome: str, plano: Plano, monitores: int) -> None:
+    def _abrir_janelas(self, chrome: str, plano: Plano, monitores: int) -> bool:
         area = self._segundo_monitor() if monitores == 2 else None
+        acionado = False
         # A secundária abre antes: assim a janela nova achada é ela, e a principal fica na frente.
         for janela in sorted(plano.janelas, key=lambda j: j.tela != "secundaria"):
             mover = area is not None and janela.tela == "secundaria"
-            antes = self._janelas_antes(chrome) if mover else None
-            mover = mover and antes is not None
+            # ENTRAR só na janela que este pedido abriu, achada pela diferença antes/depois.
+            antes = self._janelas_antes(chrome) if mover or plano.entrar else None
             try:
                 self.popen(argumentos_chrome(chrome, plano.perfil, [aba.url for aba in janela.abas]))
             except OSError:
                 raise ErroAbertura("Não foi possível abrir o Chrome.") from None
+            if antes is None:
+                continue
+            nova = self._achar_nova(chrome, antes)
             if mover:
-                self._mover_nova(chrome, antes, area)
+                self._mover(nova, area)
+            if plano.entrar and not acionado:
+                acionado = self._apertar(nova)
+        return acionado
 
-    # Achar e mover janela é só conforto: erro do Win32 (ctypes) nunca impede abrir as páginas.
-    # Os avisos de log não têm URL, título nem identificador de janela.
+    # Achar e mover janela e apertar ENTRAR são extras: erro do Win32 (ctypes) ou do UI Automation
+    # nunca impede abrir as páginas. Os avisos de log não têm URL, título nem identificador de janela.
 
     def _segundo_monitor(self) -> janelas.Area | None:
         try:
@@ -237,30 +251,52 @@ class LancadorChrome:
         try:
             return set(self.janelas_chrome(chrome))
         except Exception:  # noqa: BLE001
-            log.warning("Não foi possível listar as janelas do Chrome; a janela da tela secundária não será movida.")
+            log.warning("Não foi possível listar as janelas do Chrome; a janela nova não será movida nem terá o ENTRAR apertado.")
             return None
 
-    def _mover_nova(self, chrome: str, antes: set[int], area: janelas.Area) -> None:
+    def _achar_nova(self, chrome: str, antes: set[int]) -> int | None:
         try:
             nova = self.esperar_nova(chrome, antes)
-            movida = nova is not None and self.mover(nova, area)
         except Exception:  # noqa: BLE001
-            log.warning("Falha ao achar ou mover a janela da tela secundária; ela fica onde o Chrome abriu.")
+            log.warning("Falha ao achar a janela nova do Chrome; ela fica onde o Chrome abriu.")
+            return None
+        if nova is None:
+            log.warning("Janela nova do Chrome não encontrada (ou mais de uma); ela não será movida nem terá o ENTRAR apertado.")
+        return nova
+
+    def _mover(self, nova: int | None, area: janelas.Area) -> None:
+        if nova is None:
+            return
+        try:
+            movida = self.mover(nova, area)
+        except Exception:  # noqa: BLE001
+            log.warning("Falha ao mover a janela da tela secundária; ela fica onde o Chrome abriu.")
             return
         if not movida:
             log.warning("Janela da tela secundária não foi movida para o segundo monitor.")
 
+    def _apertar(self, nova: int | None) -> bool:
+        if nova is None:
+            return False
+        try:
+            return self.apertar_entrar(nova) is True
+        except Exception:  # noqa: BLE001
+            log.warning("Falha ao apertar ENTRAR; faça o login na janela aberta.")
+            return False
+
 
 def abrir(config_local: Path, grupo: str, monitores: int, lancador: LancadorChrome, simular: bool) -> dict[str, Any]:
-    """Abre o grupo pedido e devolve só id, nome e tela do que foi aberto."""
+    """Abre o grupo pedido e devolve só id, nome e tela do que foi aberto, e se o ENTRAR foi acionado."""
     plano = planejar(ler_config(config_local), grupo)
     total_abas = len(plano.abas)
+    acionado = False
     if simular:
+        # Nada é aberto nem clicado.
         log.warning("Simulação (PAINEL_SEM_ABRIR=1): %d janela(s) e %d aba(s) seriam abertas.", len(plano.janelas), total_abas)
     else:
-        lancador.abrir(plano, monitores)
+        acionado = lancador.abrir(plano, monitores) is True
         log.info("Abertas %d janela(s) e %d aba(s).", len(plano.janelas), total_abas)
-    return {"abertas": [aba.publica() for aba in plano.abas], "simulado": simular}
+    return {"abertas": [aba.publica() for aba in plano.abas], "simulado": simular, "entrar": acionado}
 
 
 def simulacao_ligada() -> bool:

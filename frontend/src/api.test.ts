@@ -27,12 +27,17 @@ describe("api da rotina", () => {
     expect(init?.method).toBe("POST");
     expect(init?.headers).toEqual({ "Content-Type": "application/json", "X-Painel-Chave": "chave-ficticia" });
     expect(JSON.parse(init?.body as string)).toEqual({ grupo: "demais", monitores: 2 });
-    expect(r).toEqual({ abertas: [{ id: "a", nome: "Etapa fictícia", tela: "secundaria" }], simulado: true });
+    expect(r).toEqual({ abertas: [{ id: "a", nome: "Etapa fictícia", tela: "secundaria" }], simulado: true, entrar: false });
   });
 
   it("abrirRotina sem 'simulado' verdadeiro devolve false", async () => {
     const r = await abrirRotina("login", 1, "t", async () => json({ abertas: [] }));
-    expect(r).toEqual({ abertas: [], simulado: false });
+    expect(r).toEqual({ abertas: [], simulado: false, entrar: false });
+  });
+
+  it("abrirRotina só considera ENTRAR apertado com 'entrar' verdadeiro", async () => {
+    expect((await abrirRotina("login", 1, "t", async () => json({ abertas: [], entrar: true }))).entrar).toBe(true);
+    expect((await abrirRotina("login", 1, "t", async () => json({ abertas: [], entrar: "true" }))).entrar).toBe(false);
   });
 
   it("mostra a mensagem 'erro' do servidor nos status de erro", async () => {

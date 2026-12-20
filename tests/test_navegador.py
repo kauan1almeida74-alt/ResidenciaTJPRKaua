@@ -247,3 +247,80 @@ def test_aviso_simulado_nao_executa():
     chamados = []
     assert avisos.avisar("login-tjpr-tempo", simular=True, executar=chamados.append) == {"ok": True, "simulado": True}
     assert chamados == []
+
+
+# --- ENTRAR do login do TJPR (aprovado em 2026-12-19): só peças falsas, nada é clicado de verdade ---
+
+
+def test_so_o_grupo_login_pede_o_entrar():
+    assert planejar(_config(), "login").entrar is True
+    assert planejar(_config(), "demais").entrar is False
+
+
+@pytest.mark.parametrize("responde", [True, False])
+def test_login_aperta_entrar_so_na_janela_nova(responde):
+    sistema = Sistema(entrar_responde=responde)
+    assert sistema.lancador().abrir(planejar(_config(), "login"), monitores=1) is responde
+    assert len(sistema.comandos) == 1
+    assert sistema.entradas == [101]  # a janela que surgiu depois de abrir
+
+
+def test_demais_nunca_aperta_entrar():
+    sistema = Sistema(segundo_monitor=Area(1920, 0, 1920, 1040))
+    assert sistema.lancador().abrir(planejar(_config(), "demais"), monitores=2) is False
+    assert sistema.entradas == []
+
+
+def test_login_na_tela_secundaria_move_e_aperta_na_mesma_janela():
+    config = {"etapas": [{"id": "tjpr-login", "nome": "L", "url": "https://example.com/l", "tela": "secundaria"}]}
+    area = Area(1920, 0, 1920, 1040)
+    sistema = Sistema(segundo_monitor=area)
+    assert sistema.lancador().abrir(planejar(config, "login"), monitores=2) is True
+    assert sistema.movidas == [(101, area)]
+    assert sistema.entradas == [101]
+
+
+@pytest.mark.parametrize("peca", ["janelas_chrome", "esperar_nova", "apertar_entrar"])
+def test_falha_ao_achar_a_janela_ou_apertar_nao_clica_e_segue(peca, caplog):
+    sistema = Sistema()
+    lancador = sistema.lancador()
+
+    def falhar(*_args):
+        raise OSError("falha fictícia https://example.com/login")
+
+    setattr(lancador, peca, falhar)
+    with caplog.at_level(logging.WARNING):
+        assert lancador.abrir(planejar(_config(), "login"), monitores=1) is False
+    assert len(sistema.comandos) == 1  # a página abre mesmo assim
+    assert sistema.entradas == []
+    assert caplog.records
+    assert "http" not in caplog.text and "example.com" not in caplog.text and "falha fictícia" not in caplog.text
+    assert not lancador._trava.locked()
+
+
+def test_sem_janela_nova_unica_nao_clica():
+    sistema = Sistema()
+    lancador = sistema.lancador()
+    lancador.esperar_nova = lambda _chrome, _antes: None  # várias janelas novas ou tempo esgotado
+    assert lancador.abrir(planejar(_config(), "login"), monitores=1) is False
+    assert sistema.entradas == []
+
+
+def test_resposta_estranha_do_entrar_conta_como_nao_clicado():
+    sistema = Sistema()
+    lancador = sistema.lancador()
+    lancador.apertar_entrar = lambda _hwnd: "clicado"  # só True vale
+    assert lancador.abrir(planejar(_config(), "login"), monitores=1) is False
+
+
+def test_abrir_informa_se_o_entrar_foi_acionado():
+    sistema = Sistema()
+    assert navegador.abrir(FICTICIO, "login", 1, sistema.lancador(), simular=False)["entrar"] is True
+    assert navegador.abrir(FICTICIO, "demais", 1, sistema.lancador(), simular=False)["entrar"] is False
+
+
+def test_simulacao_nao_abre_nem_clica():
+    sistema = Sistema()
+    resposta = navegador.abrir(FICTICIO, "login", 1, sistema.lancador(), simular=True)
+    assert resposta["entrar"] is False and resposta["simulado"] is True
+    assert sistema.comandos == [] and sistema.entradas == []

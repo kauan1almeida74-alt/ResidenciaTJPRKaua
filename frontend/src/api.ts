@@ -49,6 +49,8 @@ export class ErroPainel extends Error {
 export interface RespostaAbrir {
   abertas: Item[];
   simulado: boolean;
+  /** O painel apertou ENTRAR no login do TJPR (só no grupo "login"). */
+  entrar: boolean;
 }
 
 /** Busca a chave da sessão. Guarde-a só na memória. */
@@ -91,7 +93,7 @@ export async function abrirRotina(
   buscar: Buscar = fetch,
 ): Promise<RespostaAbrir> {
   const bruto = await enviar("/api/rotina/abrir", { grupo, monitores }, chave, buscar);
-  return { abertas: lista(bruto.abertas), simulado: bruto.simulado === true };
+  return { abertas: lista(bruto.abertas), simulado: bruto.simulado === true, entrar: bruto.entrar === true };
 }
 
 export async function avisarUsuario(motivo: "login-tjpr-tempo", chave: string, buscar: Buscar = fetch): Promise<{ simulado: boolean }> {

@@ -1,5 +1,5 @@
 import { descricao } from "../descricoes";
-import { concluidas, ESPERA_LOGIN_S, type Painel } from "../rotina";
+import { concluidas, ESPERA_LOGIN_S, textoPedidoLogin, type Painel } from "../rotina";
 import { nomeTela } from "../telas";
 import type { EstadoEtapa, Item } from "../tipos";
 import { Avisos } from "./Avisos";
@@ -68,9 +68,7 @@ export function Rotina({ etapas, painel, monitores, aoIniciar, aoCancelar, aoLog
                   {nota && <span className="passo__nota" aria-hidden={estado === "login" ? true : undefined}>{nota}</span>}
                   {estado === "login" && (
                     <>
-                      <span className="passo__nota">
-                        A Intranet abriu no Chrome. Faça o login e o código de uso único, depois clique em "Já fiz o login".
-                      </span>
+                      <span className="passo__nota">{textoPedidoLogin(painel.entrar)}</span>
                       <span className="somente-leitor" aria-live="polite" role="status">
                         Faltam cerca de {minutos} {minutos === 1 ? "minuto" : "minutos"} para o login.
                       </span>

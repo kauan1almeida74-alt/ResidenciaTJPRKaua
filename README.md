@@ -2,7 +2,7 @@
 
 Sistema local para a rotina de trabalho no gabinete: um painel em `http://127.0.0.1:8780` com atalhos, a rotina de abertura numa linha do tempo e avisos. Visual: Opção B, "Institucional claro".
 
-O botão "Iniciar rotina" abre a Intranet do TJPR no Chrome e, depois que você confirma o login, abre os demais sistemas, cada um na janela da sua tela. O filtro do Projudi e a escolha da aba da planilha ficam na rotina completa com o Claude.
+O botão "Iniciar rotina" abre a Intranet do TJPR no Chrome, aperta ENTRAR com o usuário e a senha que o Chrome já salvou (só na página de login do TJPR; se não der, pede o login) e, depois que você digita o código de uso único e confirma o login, abre os demais sistemas, cada um na janela da sua tela. O filtro do Projudi e a escolha da aba da planilha ficam na rotina completa com o Claude.
 
 ## Pilha
 

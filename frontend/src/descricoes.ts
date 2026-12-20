@@ -13,7 +13,6 @@ const DESCRICOES: Record<string, Descricao> = {
     esperaLogin: true,
     pedidoLogin: "Digite o código de uso único",
   },
-  sharepoint: { detalhe: "Abre o site do gabinete" },
   "planilha-gabinete": { detalhe: "Na aba do mês mais recente" },
   "planilha-2": { detalhe: "Planilha de correções" },
   projudi: { detalhe: "Despacho Inicial, filtrado pelo seu localizador, ordenado por Recebimento" },

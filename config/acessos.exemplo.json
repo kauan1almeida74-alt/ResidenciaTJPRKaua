@@ -10,14 +10,7 @@
     {
       "id": "tjpr-login",
       "nome": "Login TJPR (Intranet)",
-      "url": "https://www.tjpr.jus.br/",
-      "url_reserva": "COLE_O_LINK_AQUI",
-      "tela": "principal"
-    },
-    {
-      "id": "sharepoint",
-      "nome": "SharePoint (pasta gabinete)",
-      "url": "COLE_O_LINK_AQUI",
+      "url": "COLE_AQUI_O_ENDERECO_DO_BOTAO_INTRANET",
       "tela": "principal"
     },
     {

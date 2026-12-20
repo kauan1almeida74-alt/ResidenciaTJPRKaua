@@ -21,14 +21,16 @@ def sem_abrir(monkeypatch):
 
 
 class Sistema:
-    """Chrome, monitores e PowerShell falsos: só registram o que seria feito."""
+    """Chrome, monitores, PowerShell e botão ENTRAR falsos: só registram o que seria feito."""
 
-    def __init__(self, segundo_monitor: Area | None = None, chrome: str | None = CHROME_FALSO):
+    def __init__(self, segundo_monitor: Area | None = None, chrome: str | None = CHROME_FALSO, entrar_responde: bool = True):
         self.segundo_monitor = segundo_monitor
         self.chrome = chrome
         self.comandos: list[list[str]] = []
         self.movidas: list[tuple[int, Area]] = []
         self.avisos: list[list[str]] = []
+        self.entrar_responde = entrar_responde
+        self.entradas: list[int] = []  # janelas em que o ENTRAR (falso) seria apertado
         self._proxima_janela = 100
 
     def popen(self, argumentos: list[str]) -> None:
@@ -42,6 +44,10 @@ class Sistema:
         self.movidas.append((hwnd, area))
         return True
 
+    def apertar_entrar(self, hwnd: int) -> bool:
+        self.entradas.append(hwnd)
+        return self.entrar_responde
+
     def lancador(self) -> LancadorChrome:
         return LancadorChrome(
             localizar=lambda: self.chrome,
@@ -50,6 +56,7 @@ class Sistema:
             janelas_chrome=lambda _chrome: set(),
             esperar_nova=self.esperar_nova,
             mover=self.mover,
+            apertar_entrar=self.apertar_entrar,
         )
 
 
