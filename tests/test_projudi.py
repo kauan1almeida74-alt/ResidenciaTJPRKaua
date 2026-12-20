@@ -355,9 +355,11 @@ def test_quadro_projudi2_permitido_e_terceiro_bloqueado():
         "https://evil.example/",
     ):
         assert passos._host_quadro_ok(invalido) is False
-    # A aba principal continua exigindo estritamente projudi.tjpr.jus.br (não projudi2).
+    # _no_projudi aceita projudi.tjpr.jus.br e projudi2.tjpr.jus.br em https; rejeita http e terceiros.
     assert passos._no_projudi(ler("### Page\n- Page URL: https://projudi.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n```\n")) is True
-    assert passos._no_projudi(ler("### Page\n- Page URL: https://projudi2.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n```\n")) is False
+    assert passos._no_projudi(ler("### Page\n- Page URL: https://projudi2.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n```\n")) is True
+    assert passos._no_projudi(ler("### Page\n- Page URL: http://projudi2.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n```\n")) is False
+    assert passos._no_projudi(ler("### Page\n- Page URL: https://evil.example/projudi/\n### Snapshot r1\n```yaml\n```\n")) is False
 
     # _escolher também valida _host_quadro_ok (permite projudi2 e bloqueia terceiro).
     def snap_select(base: str) -> str:
@@ -618,6 +620,62 @@ def test_ja_dentro_pula_magistrados_servidores():
     passos, _ = _passos(site)
     passos.executar()
     assert "Magistrados, Servidores" not in site.cliques
+
+
+def test_ja_no_orgao_pula_passos_1_e_2_e_conclui():
+    class SiteNoOrgao(SiteGravado):
+        def _texto_atual(self) -> str:
+            return super()._texto_atual().replace("Mesa do órgão (fictício)", "Mesa - 10ª Câmara Cível")
+
+    site = SiteNoOrgao(inicio="orgao")
+    passos, _ = _passos(site)
+    passos.executar()
+    assert site.cliques == ["(12)", "Filtrar", "Recebimento", "Recebimento"]
+    assert site.ordem == "DESC"
+
+
+def test_despacho_de_outro_orgao_nao_pula_para_passo_3():
+    class SiteOutroOrgao(SiteGravado):
+        def _texto_atual(self) -> str:
+            return super()._texto_atual().replace("Mesa do órgão (fictício)", "Mesa - 9ª Câmara Cível")
+
+    site = SiteOutroOrgao(inicio="orgao")
+    passos, _ = _passos(site)
+    with pytest.raises(Falha) as falha:
+        passos.executar()
+    assert falha.value.mensagem == projudi.FALHA_PASSO.format(n=1, nome=projudi.NOMES_PASSOS[1])
+    assert site.cliques == []
+
+
+def test_ja_no_orgao_nao_confunde_sufixo_numerico_nem_option_nao_selecionado():
+    class Site11a(SiteGravado):
+        def _texto_atual(self) -> str:
+            return super()._texto_atual().replace("Mesa do órgão (fictício)", "Mesa - 11ª Câmara Cível")
+
+    cfg_1a = ConfigProjudi(CFG.url, "1ª CÂMARA CÍVEL", CFG.localizador)
+    site_11a = Site11a(inicio="orgao")
+    passos, _ = _passos(site_11a, cfg_1a)
+    with pytest.raises(Falha) as falha:
+        passos.executar()
+    assert falha.value.mensagem == projudi.FALHA_PASSO.format(n=1, nome=projudi.NOMES_PASSOS[1])
+    assert site_11a.cliques == []
+
+    class SiteDropdown(SiteGravado):
+        def _texto_atual(self) -> str:
+            return super()._texto_atual().replace(
+                'heading "Mesa do órgão (fictício)" [level=2] [ref=f3e2]',
+                'heading "Mesa - 9ª Câmara Cível" [level=2] [ref=f3e2]\n'
+                '      - combobox [ref=f3e99]:\n'
+                '        - option "9ª CÂMARA CÍVEL" [selected]\n'
+                '        - option "10ª CÂMARA CÍVEL"',
+            )
+
+    site_dd = SiteDropdown(inicio="orgao")
+    passos, _ = _passos(site_dd)
+    with pytest.raises(Falha) as falha:
+        passos.executar()
+    assert falha.value.mensagem == projudi.FALHA_PASSO.format(n=1, nome=projudi.NOMES_PASSOS[1])
+    assert site_dd.cliques == []
 
 
 def test_login_que_nao_passa_para_com_pediu_login():

@@ -6,7 +6,7 @@ import subprocess
 import pytest
 
 from domains import entrar
-from domains.entrar import CLICADO, MOTIVOS, SCRIPT_ENTRAR, apertar_entrar, argumentos_entrar, resultado
+from domains.entrar import CLICADO, JA_LOGADO, MOTIVOS, SCRIPT_ENTRAR, apertar_entrar, argumentos_entrar, resultado
 
 
 class Rodar:
@@ -87,10 +87,19 @@ def test_script_fixa_o_host_exato_e_nao_digita_nada():
     assert texto.count(".Invoke()") == 1
 
 
+def test_ja_logado_devolve_false_com_info_sem_warning(caplog):
+    with caplog.at_level(logging.INFO, logger="painel.entrar"):
+        assert apertar_entrar(4242, Rodar("ja-logado\r\n")) is False
+    assert any(r.levelno == logging.INFO for r in caplog.records)
+    assert not any(r.levelno >= logging.WARNING for r in caplog.records)
+    assert resultado("ja-logado\n") == JA_LOGADO
+    assert "4242" not in caplog.text and "http" not in caplog.text
+
+
 def test_script_nao_devolve_url_nem_titulo():
     texto = SCRIPT_ENTRAR.read_text(encoding="utf-8")
     saidas = set(re.findall(r"^\s*(?:.*[;{]\s*)?'([a-z-]+)'(?:;|\s*$)", texto, re.M))
-    assert saidas <= {CLICADO, *MOTIVOS}
+    assert saidas <= {CLICADO, JA_LOGADO, *MOTIVOS}
     assert "Write-Host" not in texto and "Out-File" not in texto
 
 

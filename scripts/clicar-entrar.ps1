@@ -13,7 +13,7 @@
 #   unico clique de mouse numa area em branco da pagina de login, com a janela em primeiro plano, e
 #   confere o campo de novo. Continua vazio: nao clica no ENTRAR.
 # - Saida: uma palavra fixa, sem URL, titulo nem conteudo da pagina:
-#   clicado, outra-pagina, campo-vazio, sem-botao, tempo, janela ou erro.
+#   clicado, ja-logado, outra-pagina, campo-vazio, sem-botao, tempo, janela ou erro.
 param(
   [Parameter(Mandatory = $true)][long]$Janela,
   [ValidateRange(1, 15)][int]$EsperaSegundos = 12
@@ -24,6 +24,7 @@ $HostLogin = 'sso.tjpr.jus.br'
 # A Intranet passa por aqui antes de redirecionar para o login: e so transicao.
 $HostPortal = 'www.tjpr.jus.br'
 $CaminhoPortal = '/c/portal/login'
+$CaminhoLogado = '/group/'
 $NomeBotao = 'ENTRAR'
 
 try {
@@ -80,7 +81,7 @@ function Get-DocumentoPrincipal {
   return $null
 }
 
-# login, carregando ou outra. A URL nao sai desta funcao.
+# login, ja-logado, carregando ou outra. A URL nao sai desta funcao.
 function Get-Situacao($doc) {
   $vp = $null
   if (-not $doc.TryGetCurrentPattern($PadraoValor, [ref]$vp)) { return 'carregando' }
@@ -88,7 +89,10 @@ function Get-Situacao($doc) {
   if (-not [Uri]::TryCreate([string]$vp.Current.Value, [UriKind]::Absolute, [ref]$u)) { return 'carregando' }
   if ($u.Scheme -cne 'https') { return 'carregando' }
   if ($u.Host -ceq $HostLogin -and $u.IsDefaultPort -and [string]::IsNullOrEmpty($u.UserInfo)) { return 'login' }
-  if ($u.Host -ceq $HostPortal -and $u.AbsolutePath.StartsWith($CaminhoPortal, [StringComparison]::Ordinal)) { return 'carregando' }
+  if ($u.Host -ceq $HostPortal -and $u.IsDefaultPort -and [string]::IsNullOrEmpty($u.UserInfo)) {
+    if ($u.AbsolutePath.StartsWith($CaminhoLogado, [StringComparison]::Ordinal)) { return 'ja-logado' }
+    if ($u.AbsolutePath.StartsWith($CaminhoPortal, [StringComparison]::Ordinal)) { return 'carregando' }
+  }
   return 'outra'
 }
 
@@ -142,6 +146,7 @@ while ([DateTime]::UtcNow -lt $fim) {
     $doc = Get-DocumentoPrincipal
     if ($null -ne $doc) {
       $situacao = Get-Situacao $doc
+      if ($situacao -eq 'ja-logado') { 'ja-logado'; exit 0 }
       if ($situacao -eq 'outra') {
         $outra++
         # Outra pagina estavel por 2 s (por exemplo, ja logado): desiste sem clicar.
