@@ -13,17 +13,20 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 RAIZ = Path(__file__).resolve().parent.parent
 HOST, PORTA = "127.0.0.1", 8780
 URL_PAINEL = f"http://{HOST}:{PORTA}"
 URL_SAUDE = f"{URL_PAINEL}/api/saude"
 FRONT = RAIZ / "frontend"
+VARIAVEL_NAVEGADOR = "PAINEL_NAVEGADOR"
 
 MSG_PORTA_OCUPADA = "O painel já está aberto. Feche a janela do painel antigo e rode de novo."
 MSG_SEM_RESPOSTA = "O painel não respondeu a tempo. Veja as mensagens acima nesta janela."
@@ -93,7 +96,47 @@ def esperar_e_abrir(
         time.sleep(intervalo_s)
 
 
-def _abrir_navegador(url: str) -> None:  # pragma: no cover - abre o navegador padrão
+def _navegador_do_ambiente(ambiente: Mapping[str, str] | None = None) -> str | None:
+    ambiente = os.environ if ambiente is None else ambiente
+    valor = ambiente.get(VARIAVEL_NAVEGADOR)
+    if isinstance(valor, str):
+        limpo = valor.strip().lower()
+        if limpo in ("chrome", "edge"):
+            return limpo
+    return None
+
+
+def _localizar_executavel(navegador: str) -> str | None:
+    if str(RAIZ) not in sys.path:
+        sys.path.insert(0, str(RAIZ))
+    from domains.navegador import localizar_navegador
+
+    return localizar_navegador(navegador)
+
+
+def _abrir_navegador(
+    url: str,
+    ambiente: Mapping[str, str] | None = None,
+    localizar: Callable[[str], str | None] = _localizar_executavel,
+    popen: Callable[..., Any] = subprocess.Popen,
+) -> None:  # pragma: no cover - abre o navegador real
+    navegador = _navegador_do_ambiente(ambiente)
+    if navegador is not None:
+        executavel = localizar(navegador)
+        if executavel:
+            opcoes: dict[str, Any] = {
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+                "close_fds": True,
+            }
+            if sys.platform == "win32":
+                opcoes["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            try:
+                popen([executavel, url], **opcoes)  # noqa: S603 - lista de argumentos, sem shell
+                return
+            except OSError:
+                pass
     if sys.platform == "win32":
         os.startfile(url)  # noqa: S606 - endereço fixo do painel local
     else:

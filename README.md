@@ -31,6 +31,8 @@ Depois preencha `config/acessos.local.json` (usuário, e-mail, links e, se quise
 
 Dê dois cliques em `iniciar-painel.cmd`. Ele confere se a porta 8780 está livre (se o painel já estiver aberto, avisa "O painel já está aberto. Feche a janela do painel antigo e rode de novo." e para), recompila o front-end quando algum fonte mudou, sobe o servidor e só abre o navegador depois que o painel responder. Para parar, feche a janela preta.
 
+Para escolher o navegador ao iniciar (sem editar `config/acessos.local.json`), use `iniciar-chrome.bat` ou `iniciar-edge.bat` — eles definem `PAINEL_NAVEGADOR` (`chrome` ou `edge`) e chamam `iniciar-painel.cmd`.
+
 ## Desenvolver
 
 1. Back-end em modo de desenvolvimento: `$env:PAINEL_DEV="1"; .venv\Scripts\python.exe main.py` (sem `PAINEL_DEV=1`, o back-end recusa os POST vindos do Vite).

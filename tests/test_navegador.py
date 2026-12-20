@@ -379,3 +379,26 @@ def test_localizar_navegador_edge(tmp_path):
     exe.write_bytes(b"")
     assert navegador.localizar_navegador("edge", {"ProgramFiles(x86)": str(tmp_path / "x86")}) == str(exe)
     assert navegador.localizar_navegador("chrome", {"ProgramFiles(x86)": str(tmp_path / "x86")}) is None
+
+
+@pytest.mark.parametrize(
+    "config_nav, env_nav, esperado",
+    [
+        ("chrome", "edge", "edge"),
+        ("edge", "chrome", "chrome"),
+        ("chrome", " EDGE ", "edge"),
+        ("edge", "invalido", "edge"),
+        ("edge", "", "edge"),
+        ("edge", None, "edge"),
+        (None, "invalido", "chrome"),
+    ],
+)
+def test_painel_navegador_tem_prioridade_quando_valido(monkeypatch, config_nav, env_nav, esperado):
+    if env_nav is None:
+        monkeypatch.delenv("PAINEL_NAVEGADOR", raising=False)
+    else:
+        monkeypatch.setenv("PAINEL_NAVEGADOR", env_nav)
+    config = _config()
+    if config_nav is not None:
+        config["navegador"] = config_nav
+    assert planejar(config, "demais").navegador == esperado

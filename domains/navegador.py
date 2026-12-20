@@ -47,6 +47,7 @@ log = logging.getLogger("painel.navegador")
 
 GRUPOS = ("login", "demais")
 ID_LOGIN = "tjpr-login"
+VARIAVEL_NAVEGADOR = "PAINEL_NAVEGADOR"
 NAVEGADOR_PADRAO = "chrome"
 NAVEGADORES = ("chrome", "edge")
 _CAMINHOS_NAVEGADORES: dict[str, tuple[str, ...]] = {
@@ -152,6 +153,15 @@ def navegador_seguro(valor: Any) -> str:
     return NAVEGADOR_PADRAO
 
 
+def navegador_resolvido(config: Mapping[str, Any], ambiente: Mapping[str, str] | None = None) -> str:
+    """Resolve o navegador: `PAINEL_NAVEGADOR` válido tem prioridade sobre `config['navegador']`."""
+    ambiente = os.environ if ambiente is None else ambiente
+    do_ambiente = ambiente.get(VARIAVEL_NAVEGADOR)
+    if isinstance(do_ambiente, str) and do_ambiente.strip().lower() in NAVEGADORES:
+        return do_ambiente.strip().lower()
+    return navegador_seguro(config.get("navegador"))
+
+
 def perfil_seguro(valor: Any) -> str:
     # fullmatch: o "$" do re.match aceitaria uma quebra de linha no fim.
     return valor if isinstance(valor, str) and _PERFIL_VALIDO.fullmatch(valor) else PERFIL_PADRAO
@@ -194,7 +204,7 @@ def planejar(config: Mapping[str, Any], grupo: str) -> Plano:
     """Quais janelas e abas abrir. `login`: só a etapa tjpr-login. `demais`: o resto, uma janela por tela."""
     abas = _abas_da_config(config)
     perfil = perfil_seguro(config.get("perfil_chrome"))
-    navegador = navegador_seguro(config.get("navegador"))
+    navegador = navegador_resolvido(config)
     if grupo == "login":
         login = [aba for aba in abas if aba.id == ID_LOGIN]
         if not login:
