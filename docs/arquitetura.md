@@ -16,6 +16,7 @@
 | `routers/` | Rotas `/api/saude`, `/api/etapas`, `/api/sessao`, `/api/rotina/abrir` e `/api/avisar`. |
 | `iniciar-painel.cmd` e `scripts/iniciar_painel.py` | Sobem o painel: param se a porta 8780 já estiver em uso, recompilam o front-end quando algum fonte é mais novo que `frontend/dist/index.html` e só abrem o navegador depois que `/api/saude` responde. |
 | `tests/` | Testes pytest com `tests/fixtures/acessos.ficticio.json` (dados fictícios). |
+| `.github/workflows/` | CI no GitHub (`testes.yml`): pytest, vitest e compilação do front-end em cada PR para a `main`, em Windows. |
 | `frontend/src/` | Painel em React: `App.tsx`, componentes, `rotina.ts` (estados da rotina) e `estilos.css` (Opção B). |
 
 ## API
