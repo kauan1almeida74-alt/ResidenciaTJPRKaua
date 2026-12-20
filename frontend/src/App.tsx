@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { abrirRotina, avisarUsuario, buscarDados, MSG_SEM_SERVIDOR, comChave, obterChave, servidorNoAr } from "./api";
+import { abrirRotina, avisarUsuario, buscarDados, estadoRotina, MSG_SEM_SERVIDOR, comChave, obterChave, servidorNoAr } from "./api";
 import { Atalhos } from "./componentes/Atalhos";
 import { Cabecalho, type Saude } from "./componentes/Cabecalho";
 import { FuturasAutomacoes } from "./componentes/FuturasAutomacoes";
@@ -12,6 +12,7 @@ import type { DadosPainel, Item } from "./tipos";
 const TITULO_PADRAO = "Gabinete · Residência TJPR";
 const CHAVE_MONITORES = "painel.monitores";
 const INTERVALO_SAUDE_MS = 30_000;
+const INTERVALO_ESTADO_MS = 2_000;
 const AVISO_TESTE = "Modo de teste: nada foi aberto no Chrome.";
 
 function horaAgora(): string {
@@ -111,7 +112,8 @@ export function App() {
       const monitoresUsados = monitoresRef.current;
       const r = await comChaveDaSessao((chave) => abrirRotina("login", monitoresUsados, chave));
       if (numero !== execucaoRef.current) return;
-      despachar({ tipo: "loginPedido", hora: horaAgora(), agora: Date.now(), entrar: r.entrar });
+      const { entrar, detectaLogin, esperaS } = r;
+      despachar({ tipo: "loginPedido", hora: horaAgora(), agora: Date.now(), entrar, detectaLogin, esperaS });
       avisarTeste(r.simulado);
     } catch (e) {
       if (numero === execucaoRef.current) falhar(e);
@@ -128,12 +130,43 @@ export function App() {
     try {
       const r = await comChaveDaSessao((chave) => abrirRotina("demais", monitoresUsados, chave));
       if (numero !== execucaoRef.current) return;
-      despachar({ tipo: "abertas", hora: horaAgora(), abertas: r.abertas, monitores: monitoresUsados });
+      const { abertas, projudiAutomatico, tetoProjudiS } = r;
+      despachar({ tipo: "abertas", hora: horaAgora(), agora: Date.now(), abertas, monitores: monitoresUsados, projudiAutomatico, tetoProjudiS });
       avisarTeste(r.simulado);
     } catch (e) {
       if (numero === execucaoRef.current) falhar(e);
     }
   }, [avisarTeste, falhar, comChaveDaSessao]);
+
+  // O que perguntar ao servidor agora: se o login já foi feito ou como está o Projudi.
+  const esperandoLogin = painel.detectaLogin && painel.estados[painel.atual] === "login";
+  const consulta = painel.fase !== "rodando" ? null : painel.limiteProjudi !== null ? "projudi" : esperandoLogin ? "login" : null;
+
+  // Consulta a cada 2 s; a próxima só é marcada depois da resposta, para não sobrepor pedidos.
+  useEffect(() => {
+    if (!consulta) return;
+    let ativo = true;
+    let id = 0;
+    const numero = execucaoRef.current;
+    const consultar = async () => {
+      const e = await estadoRotina().catch(() => null); // erro de rede: tenta de novo
+      if (!ativo || numero !== execucaoRef.current) return;
+      const hora = horaAgora();
+      if (consulta === "login") {
+        if (e?.login === "feito") return void loginFeito();
+        if (e?.login === "tempo") return despachar({ tipo: "loginEsgotado", hora });
+        if (e?.login === "indisponivel") return despachar({ tipo: "semDeteccao", hora });
+      } else if (e?.projudi === "concluida" || e?.projudi === "falhou") {
+        return despachar({ tipo: "projudi", hora, resultado: e.projudi, mensagem: e.projudiMensagem });
+      }
+      id = window.setTimeout(consultar, INTERVALO_ESTADO_MS);
+    };
+    id = window.setTimeout(consultar, INTERVALO_ESTADO_MS);
+    return () => {
+      ativo = false;
+      window.clearTimeout(id);
+    };
+  }, [consulta, loginFeito]);
 
   // Tempo do login esgotado: o painel pede o aviso do Windows uma única vez.
   useEffect(() => {
@@ -186,7 +219,7 @@ export function App() {
           </div>
         )}
         <FuturasAutomacoes />
-        <p className="rodape">O painel só abre as páginas no Chrome. O login e o código de uso único são sempre feitos por você.</p>
+        <p className="rodape">O painel abre as páginas, aperta ENTRAR no TJPR e filtra e ordena o Projudi. O código de uso único é sempre digitado por você.</p>
       </main>
     </div>
   );

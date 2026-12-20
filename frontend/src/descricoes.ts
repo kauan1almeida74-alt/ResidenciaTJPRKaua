@@ -1,3 +1,5 @@
+import { duracao, ESPERA_LOGIN_S } from "./rotina";
+
 /** Textos de apoio das etapas conhecidas (ids de config/acessos.exemplo.json). Nada aqui é dado pessoal. */
 export interface Descricao {
   detalhe: string;
@@ -9,7 +11,7 @@ export interface Descricao {
 
 const DESCRICOES: Record<string, Descricao> = {
   "tjpr-login": {
-    detalhe: "Código de uso único · espera de até 5 min",
+    detalhe: "", // montado em `descricao`, com o tempo de espera
     esperaLogin: true,
     pedidoLogin: "Digite o código de uso único",
   },
@@ -19,7 +21,8 @@ const DESCRICOES: Record<string, Descricao> = {
   trello: { detalhe: "Abre e espera o seu login", esperaLogin: true, pedidoLogin: "Faça o login no Trello" },
 };
 
-export function descricao(id: string): Descricao {
+export function descricao(id: string, esperaS = ESPERA_LOGIN_S): Descricao {
+  if (id === "tjpr-login") return { ...DESCRICOES[id], detalhe: `Código de uso único · espera de até ${duracao(esperaS)}` };
   const conhecida = DESCRICOES[id];
   if (conhecida) return conhecida;
   if (id.startsWith("sharepoint-")) return { detalhe: "Abre a pasta no SharePoint" };

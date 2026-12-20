@@ -324,3 +324,36 @@ def test_simulacao_nao_abre_nem_clica():
     resposta = navegador.abrir(FICTICIO, "login", 1, sistema.lancador(), simular=True)
     assert resposta["entrar"] is False and resposta["simulado"] is True
     assert sistema.comandos == [] and sistema.entradas == []
+
+
+# --- janela do login para a observação e plano sem o Projudi ---
+
+
+def test_abrir_detalhado_devolve_a_janela_nova_do_login():
+    sistema = Sistema(entrar_responde=False)
+    abertura = sistema.lancador().abrir_detalhado(planejar(_config(), "login"), monitores=1)
+    assert abertura == navegador.Abertura(entrar=False, janela=101)
+
+
+def test_abrir_detalhado_sem_janela_do_login_no_grupo_demais():
+    sistema = Sistema()
+    assert sistema.lancador().abrir_detalhado(planejar(_config(), "demais"), monitores=1).janela is None
+
+
+def test_plano_sem_uma_aba_tira_a_janela_vazia():
+    config = {"etapas": [
+        {"id": "tjpr-login", "nome": "L", "url": "https://example.com/l"},
+        {"id": "projudi", "nome": "P", "url": "https://example.com/p", "tela": "secundaria"},
+        {"id": "a", "nome": "A", "url": "https://example.com/a"},
+    ]}
+    plano = planejar(config, "demais").sem("projudi")
+    assert [a.id for a in plano.abas] == ["a"]
+    assert [(j.tela, [a.id for a in j.abas]) for j in plano.janelas] == [("principal", ["a"])]
+
+
+def test_abrir_sem_automacao_continua_como_antes():
+    sistema = Sistema()
+    resposta = navegador.abrir(FICTICIO, "demais", 1, sistema.lancador(), simular=False)
+    assert resposta["projudi_automatico"] is False and len(sistema.comandos) == 2
+    resposta = navegador.abrir(FICTICIO, "login", 1, sistema.lancador(), simular=False)
+    assert resposta["detecta_login"] is False and resposta["espera_s"] == 300

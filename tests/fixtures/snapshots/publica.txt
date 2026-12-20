@@ -1,0 +1,22 @@
+### Open tabs
+- 0: [Login fictício](http://localhost:5000/sso/auth?state=<redacted>&nonce=<redacted>&volta=mesa)
+- 1: (current) [Projudi (falso)](http://127.0.0.1:5000/projudi/)
+### Page
+- Page URL: http://127.0.0.1:5000/projudi/
+- Page Title: Projudi (falso)
+### Snapshot r3
+```yaml
+- generic [active] [ref=e1]:
+  - heading "Projudi - sistema fictício" [level=1] [ref=e2]
+  - paragraph [ref=e3]: Acesso ao sistema
+  - list [ref=e4]:
+    - listitem [ref=e5]:
+      - link "Magistrados, Servidores" [ref=e6] [cursor=pointer]:
+        - /url: entrar
+    - listitem [ref=e7]:
+      - link "Advogados" [ref=e8] [cursor=pointer]:
+        - /url: "#adv"
+    - listitem [ref=e9]:
+      - link "Partes" [ref=e10] [cursor=pointer]:
+        - /url: "#partes"
+```

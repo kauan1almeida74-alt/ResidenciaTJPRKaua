@@ -51,7 +51,7 @@ Pilha: FastAPI (Python, `.venv` na raiz) e React + Vite + TypeScript em `fronten
 - `/api/etapas` devolve só `id`, `nome` e `tela` de etapas e atalhos (mais `monitores` e o `titulo` opcional, vindo de `titulo_painel`). Nunca usuário, e-mail nem links.
 - A rotina no painel abre os links no Chrome pelo back-end (`domains/navegador.py`), mas não lê as páginas; a única conferência é a do ENTRAR (endereço da janela de login, campo de senha vazio ou não e botão), feita só dentro de `scripts/clicar-entrar.ps1`. A automação com Playwright (filtrar e ordenar) entra depois, com o `implementador`.
 - Subir: `iniciar-painel.cmd` (para se a porta 8780 já estiver em uso, recompila o front-end se algum fonte mudou e só abre o navegador depois que `/api/saude` responder). Desenvolvimento: suba o back-end com `PAINEL_DEV=1` (no PowerShell: `$env:PAINEL_DEV="1"; .venv\Scripts\python.exe main.py`) e depois `npm run dev` (Vite em `127.0.0.1:5173`, com proxy de `/api`). Sem `PAINEL_DEV=1`, o back-end recusa os POST vindos do Vite.
-- Testes, um arquivo por vez: `.venv\Scripts\python.exe -m pytest tests/test_etapas.py` e, em `frontend/`, `npx vitest run src/rotina.test.ts`.
+- Testes, um arquivo por vez: `.venv\Scripts\python.exe -m pytest tests/test_etapas.py` e, em `frontend/`, `npx vitest run src/rotina.test.ts`. O teste dos passos do Projudi no Chrome real, contra um Projudi falso local, fica desligado; ligue com `PAINEL_TESTE_NAVEGADOR=1` e rode `tests/test_projudi_navegador.py`.
 
 ## Telas
 

@@ -1,5 +1,5 @@
 import { descricao } from "../descricoes";
-import { concluidas, ESPERA_LOGIN_S, textoPedidoLogin, type Painel } from "../rotina";
+import { concluidas, textoPedidoLogin, type Painel } from "../rotina";
 import { nomeTela } from "../telas";
 import type { EstadoEtapa, Item } from "../tipos";
 import { Avisos } from "./Avisos";
@@ -48,9 +48,9 @@ export function Rotina({ etapas, painel, monitores, aoIniciar, aoCancelar, aoLog
           {etapas.map((etapa, i) => {
             const estado = painel.estados[i] ?? "aguardando";
             const { rotulo, simbolo } = ESTADOS[estado];
-            const detalhe = descricao(etapa.id).detalhe;
+            const detalhe = descricao(etapa.id, painel.esperaS).detalhe;
             const nota = painel.notas[i];
-            const minutos = Math.ceil(Math.min(painel.segundos, ESPERA_LOGIN_S) / 60);
+            const minutos = Math.ceil(painel.segundos / 60);
             return (
               <li key={etapa.id} className={`passo passo--${estado}`} data-estado={estado}>
                 <div className="passo__trilho">
@@ -68,14 +68,14 @@ export function Rotina({ etapas, painel, monitores, aoIniciar, aoCancelar, aoLog
                   {nota && <span className="passo__nota" aria-hidden={estado === "login" ? true : undefined}>{nota}</span>}
                   {estado === "login" && (
                     <>
-                      <span className="passo__nota">{textoPedidoLogin(painel.entrar)}</span>
+                      <span id="pedido-login" className="passo__nota">{textoPedidoLogin(painel.entrar, painel.detectaLogin)}</span>
                       <span className="somente-leitor" aria-live="polite" role="status">
                         Faltam cerca de {minutos} {minutos === 1 ? "minuto" : "minutos"} para o login.
                       </span>
                     </>
                   )}
                   {estado === "login" && (
-                    <button type="button" className="botao botao--secundario passo__acao" onClick={aoLoginFeito}>
+                    <button type="button" className="botao botao--secundario passo__acao" aria-describedby="pedido-login" onClick={aoLoginFeito}>
                       Já fiz o login
                     </button>
                   )}

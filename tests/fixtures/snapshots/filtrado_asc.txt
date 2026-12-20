@@ -1,0 +1,75 @@
+### Open tabs
+- 0: [Login fictício](http://localhost:5000/sso/auth?state=<redacted>&nonce=<redacted>&volta=mesa)
+- 1: (current) [Projudi (falso)](http://127.0.0.1:5000/projudi/mesa)
+### Page
+- Page URL: http://127.0.0.1:5000/projudi/mesa
+- Page Title: Projudi (falso)
+### Snapshot r10
+```yaml
+- generic [ref=f2e1]:
+  - generic [ref=f2e2]:
+    - text: Projudi
+    - link "Sair" [ref=f2e3] [cursor=pointer]:
+      - /url: "#sair"
+  - iframe [active] [ref=f2e4]:
+    - /baseURI: http://127.0.0.1:5000/projudi/lista?orgao=1&quadro=despacho&filtrado=1&ordem=ASC&assunto=0&tipo=-1&loc=1
+    - generic [active] [ref=f3e1]:
+      - generic [ref=f3e2]:
+        - table [ref=f3e3]:
+          - rowgroup [ref=f3e4]:
+            - row [ref=f3e5]:
+              - cell "Assunto:" [ref=f3e6]
+              - cell "Selecione" [ref=f3e7]:
+                - combobox [ref=f3e8]:
+                  - option "Selecione" [selected]
+                  - option "Selecione Para Busca"
+                  - option "Assunto fictício"
+            - row [ref=f3e9]:
+              - cell "Tipo de Conclusão:" [ref=f3e10]
+              - cell "Selecione Para Busca" [ref=f3e11]:
+                - combobox [ref=f3e12]:
+                  - option "Selecione"
+                  - option "Selecione Para Busca" [selected]
+                  - option "Despacho"
+                  - option "Decisão"
+            - row [ref=f3e13]:
+              - cell "Localizador:" [ref=f3e14]
+              - cell "SERVIDOR FICTICIO A" [ref=f3e15]:
+                - combobox [ref=f3e16]:
+                  - option "Todos"
+                  - option "SERVIDOR FICTICIO A" [selected]
+                  - option "SERVIDOR FICTICIO B"
+                  - option "SERVIDOR FICTICIO AB"
+        - button "Filtrar" [ref=f3e17]
+        - button "Limpar" [ref=f3e18]
+      - paragraph [ref=f3e19]: 3 registro(s) encontrado(s)
+      - table [ref=f3e20]:
+        - rowgroup [ref=f3e21]:
+          - row [ref=f3e22]:
+            - columnheader "Processo" [ref=f3e23]:
+              - link "Processo" [ref=f3e24] [cursor=pointer]:
+                - /url: javascript:ordenar('numero','ASC')
+            - columnheader "Partes" [ref=f3e25]
+            - columnheader "Recebimento ▲" [ref=f3e26]:
+              - link "Recebimento" [ref=f3e27] [cursor=pointer]:
+                - /url: javascript:ordenar('dataRecebimento','DESC')
+              - text: ▲
+          - row [ref=f3e28]:
+            - cell [ref=f3e29]:
+              - link "PROCESSO-FICTICIO-1" [ref=f3e30] [cursor=pointer]:
+                - /url: "#p1"
+            - cell "PARTE FICTICIA 1" [ref=f3e31]
+            - cell "01/12/2026" [ref=f3e32]
+          - row [ref=f3e33]:
+            - cell [ref=f3e34]:
+              - link "PROCESSO-FICTICIO-2" [ref=f3e35] [cursor=pointer]:
+                - /url: "#p2"
+            - cell "PARTE FICTICIA 2" [ref=f3e36]
+            - cell "05/12/2026" [ref=f3e37]
+          - row [ref=f3e38]:
+            - cell [ref=f3e39]:
+              - link "PROCESSO-FICTICIO-3" [ref=f3e40] [cursor=pointer]:
+                - /url: "#p3"
+            - cell "PARTE FICTICIA 3" [ref=f3e41]
+            - cell "10/12/2026" [ref=f3e42]
+```

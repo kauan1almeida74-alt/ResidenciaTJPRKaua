@@ -6,6 +6,7 @@
   "monitores": 1,
   "perfil_chrome": "Default",
   "espera_login_minutos": 5,
+  "chave_extensao": "",
   "etapas": [
     {
       "id": "tjpr-login",

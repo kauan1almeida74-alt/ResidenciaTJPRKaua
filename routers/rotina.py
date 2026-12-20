@@ -1,6 +1,7 @@
 """Rotas que agem no computador: abrir a rotina no Chrome e mostrar aviso do Windows.
 
 Chave de sessão, Origin, Sec-Fetch-Site e Content-Type são conferidos antes, em `core/seguranca.py`.
+`GET /api/rotina/estado` só lê o estado das automações (login do TJPR e Projudi), sem efeito colateral.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from domains import avisos, navegador
+from domains.automacao import Automacao
 
 LIMITE_CORPO = 4096
 CAMPO_SESSAO = "chave"  # nome do campo em GET /api/sessao
@@ -54,9 +56,11 @@ def criar_rotas_rotina(
     chave_sessao: str,
     lancador: navegador.LancadorChrome | None = None,
     executar_aviso: Callable[[list[str]], None] | None = None,
+    automacao: Automacao | None = None,
 ) -> APIRouter:
     rotas = APIRouter(prefix="/api")
     lancador = lancador or navegador.LancadorChrome()
+    automacao = automacao or Automacao()
 
     @rotas.get("/sessao")
     def sessao() -> dict[str, str]:
@@ -74,11 +78,15 @@ def criar_rotas_rotina(
             return _erro(400, "Número de monitores inválido.")
         try:
             resposta = await run_in_threadpool(
-                navegador.abrir, config_local, grupo, monitores, lancador, navegador.simulacao_ligada()
+                navegador.abrir, config_local, grupo, monitores, lancador, navegador.simulacao_ligada(), automacao
             )
         except navegador.ErroAbertura as erro:
             return _erro(erro.status, erro.mensagem)
         return JSONResponse(resposta)
+
+    @rotas.get("/rotina/estado")
+    def estado() -> dict[str, str]:
+        return automacao.estado()
 
     @rotas.post("/avisar")
     async def avisar(pedido: Request) -> JSONResponse:
