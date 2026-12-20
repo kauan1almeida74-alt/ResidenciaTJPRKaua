@@ -28,6 +28,7 @@ from domains.projudi import (
     Passos,
     config_projudi,
     link_do_orgao,
+    links_entrar,
     numero_do_despacho,
     ordem_proposta,
     select_com,
@@ -195,6 +196,201 @@ def _passos(site: SiteGravado, cfg: ConfigProjudi = CFG, cancelada=lambda: False
 # --- leitura das telas (funções puras) ---
 
 
+def test_links_entrar_reconhece_card_link_button_e_ignora_advogados():
+    cabeca = "### Page\n- Page URL: http://127.0.0.1:5000/projudi/\n### Snapshot r1\n```yaml\n"
+    card_link = (
+        cabeca
+        + '- link "Magistrados, Servidores, Estagiários e demais usuários que possuem conta do TJPR (single sign-on). Use o mesmo login e senha da intranet do TJPR." [ref=e1]\n'
+        + '- link "Advogados, Partes, e demais usuários." [ref=e2]\n'
+        + "```\n"
+    )
+    assert [n.ref for n in links_entrar(ler(card_link))] == ["e1"]
+
+    botao = cabeca + '- button "Magistrados, Servidores," [ref=e3]\n' + '- button "Advogados, Partes," [ref=e4]\n```\n'
+    assert [n.ref for n in links_entrar(ler(botao))] == ["e3"]
+
+    heading_em_link = (
+        cabeca
+        + "- link [ref=e5]:\n"
+        + '  - heading "Magistrados, Servidores," [ref=e6]\n'
+        + "  - paragraph: Estagiários e demais usuários.\n"
+        + "```\n"
+    )
+    assert [n.ref for n in links_entrar(ler(heading_em_link))] == ["e5"]
+
+    texto_em_button = (
+        cabeca
+        + "- button [ref=e7]:\n"
+        + "  - generic [ref=e8]: Magistrados, Servidores,\n"
+        + "```\n"
+    )
+    assert [n.ref for n in links_entrar(ler(texto_em_button))] == ["e7"]
+
+    card_generico = (
+        cabeca
+        + "- generic [ref=e9] [cursor=pointer]:\n"
+        + '  - heading "Magistrados, Servidores," [ref=e10]\n'
+        + "```\n"
+    )
+    assert [n.ref for n in links_entrar(ler(card_generico))] == ["e9"]
+
+    card_aninhado = (
+        cabeca
+        + "- generic [ref=e13] [cursor=pointer]:\n"
+        + '  - heading "Magistrados, Servidores," [ref=e14] [cursor=pointer]:\n'
+        + '    - strong "Magistrados, Servidores," [ref=e15] [cursor=pointer]\n'
+        + "```\n"
+    )
+    assert [n.ref for n in links_entrar(ler(card_aninhado))] == ["e13"]
+
+    so_advogados = (
+        cabeca
+        + '- link "Advogados, Partes," [ref=e11]\n'
+        + '- heading "Advogados, Partes, Estagiários" [ref=e12]\n'
+        + "```\n"
+    )
+    assert links_entrar(ler(so_advogados)) == []
+
+
+def test_olhar_loga_apenas_codigo_seguro_em_erro_ferramenta(caplog):
+    def chamar(nome, argumentos, limite_s):
+        raise mcp.ErroFerramenta("a ferramenta respondeu com erro", codigo="alvo_fechado")
+
+    relogio = Relogio()
+    passos = Passos(chamar, CFG, ALVO, lambda: False, LIMITES, relogio, relogio.dormir)
+    pagina = passos._olhar()
+    assert pagina.url == "" and pagina.nos == []
+    assert "alvo_fechado" in caplog.text and "http" not in caplog.text
+
+
+def test_link_do_orgao_com_contador_e_ambiguidade():
+    cabeca = "### Page\n- Page URL: https://projudi.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n"
+    unico = cabeca + '- link "10ª CÂMARA CÍVEL (39)" [ref=e1]\n- link "11ª CÂMARA CÍVEL (5)" [ref=e2]\n```\n'
+    assert link_do_orgao(ler(unico), "10ª CÂMARA CÍVEL").ref == "e1"
+
+    nao_numerico = cabeca + '- link "10ª CÂMARA CÍVEL (abc)" [ref=e1]\n```\n'
+    assert link_do_orgao(ler(nao_numerico), "10ª CÂMARA CÍVEL") is None
+
+    desambiguado = (
+        cabeca
+        + '- link "10ª CÂMARA CÍVEL (1)" [ref=e1]\n'
+        + '- columnheader "ÓRGÃOS JULGADORES RECURSAIS" [ref=e2]\n'
+        + '- link "10ª CÂMARA CÍVEL (39)" [ref=e3]\n'
+        + "```\n"
+    )
+    assert link_do_orgao(ler(desambiguado), "10ª CÂMARA CÍVEL").ref == "e3"
+
+    ambiguo = (
+        cabeca
+        + '- columnheader "ÓRGÃOS JULGADORES RECURSAIS" [ref=e1]\n'
+        + '- link "10ª CÂMARA CÍVEL (39)" [ref=e2]\n'
+        + '- link "10ª CÂMARA CÍVEL (40)" [ref=e3]\n'
+        + "```\n"
+    )
+    assert link_do_orgao(ler(ambiguo), "10ª CÂMARA CÍVEL") == "ambiguo"
+
+
+def test_numero_do_despacho_estrutura_real_em_celula():
+    texto = (
+        "### Page\n- Page URL: https://projudi.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n"
+        "- rowgroup [ref=e99]:\n"
+        "  - row [ref=e101]:\n"
+        "    - cell [ref=e102]:\n"
+        "      - generic [ref=e103]:\n"
+        "        - text: Despacho Inicial (\n"
+        '        - link "014" [ref=e105] [cursor=pointer]\n'
+        '        - text: ") ("\n'
+        '        - link "000" [ref=e107] [cursor=pointer]\n'
+        '        - text: ")"\n'
+        '        - link "ASSESSORIA (000)" [ref=e109]\n'
+        "    - cell [ref=e110]:\n"
+        '      - link "999" [ref=e111]\n'
+        "```\n"
+    )
+    achado = numero_do_despacho(ler(texto))
+    assert achado.ref == "e105" and achado.nome == "014"
+
+    celula_vazia = (
+        "### Page\n- Page URL: https://projudi.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n"
+        "- rowgroup [ref=e99]:\n"
+        "  - row [ref=e101]:\n"
+        "    - cell [ref=e102]:\n"
+        "      - generic [ref=e103]:\n"
+        "        - text: Despacho Inicial (\n"
+        '        - text: "0"\n'
+        '        - text: ")"\n'
+        "    - cell [ref=e110]:\n"
+        '      - text: Decisão (\n'
+        '      - link "999" [ref=e111]\n'
+        '      - text: ")"\n'
+        "```\n"
+    )
+    assert numero_do_despacho(ler(celula_vazia)) is None
+
+
+def test_quadro_projudi2_permitido_e_terceiro_bloqueado():
+    from domains.snapshot import No
+
+    chamadas = []
+
+    def chamar(nome, argumentos, limite_s):
+        chamadas.append((nome, dict(argumentos)))
+        return "ok"
+
+    passos = Passos(chamar, CFG, projudi.ALVO_REAL)
+    no_projudi2 = No(0, 0, "link", "014", ref="f2e10", base="https://projudi2.tjpr.jus.br/projudi/usuario/x.do")
+    no_terceiro = No(1, 0, "link", "014", ref="f2e11", base="https://evil.example/projudi/")
+    passos._clicar(no_projudi2)
+    assert chamadas == [("browser_click", {"target": "f2e10"})]
+    with pytest.raises(Falha):
+        passos._clicar(no_terceiro)
+    assert passos._host_quadro_ok("https://projudi.tjpr.jus.br/projudi/") is True
+    assert passos._host_quadro_ok("https://projudi2.tjpr.jus.br/projudi/") is True
+    for invalido in (
+        "http://projudi2.tjpr.jus.br/projudi/",
+        "https://x.projudi2.tjpr.jus.br/projudi/",
+        "https://projudi3.tjpr.jus.br/projudi/",
+        "https://projudi2.tjpr.jus.br.evil.example/",
+        "https://projudi2.tjpr.jus.br:8443/projudi/",
+        "https://evil.example/",
+    ):
+        assert passos._host_quadro_ok(invalido) is False
+    # A aba principal continua exigindo estritamente projudi.tjpr.jus.br (não projudi2).
+    assert passos._no_projudi(ler("### Page\n- Page URL: https://projudi.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n```\n")) is True
+    assert passos._no_projudi(ler("### Page\n- Page URL: https://projudi2.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n```\n")) is False
+
+    # _escolher também valida _host_quadro_ok (permite projudi2 e bloqueia terceiro).
+    def snap_select(base: str) -> str:
+        return (
+            "### Page\n- Page URL: https://projudi.tjpr.jus.br/projudi/\n### Snapshot r1\n```yaml\n"
+            "- iframe [ref=f1e1]:\n"
+            f"  - /baseURI: {base}\n"
+            '  - cell "Tipo de Conclusão:" [ref=f2e1]\n'
+            "  - cell [ref=f2e2]:\n"
+            "    - combobox [ref=f2e3]:\n"
+            '      - option "Selecione Para Busca"\n'
+            "```\n"
+        )
+
+    chamadas_select = []
+
+    def chamar_select(nome, argumentos, limite_s):
+        chamadas_select.append((nome, dict(argumentos)))
+        if nome == "browser_snapshot":
+            return snap_select(base_atual).replace('option "Selecione Para Busca"', 'option "Selecione Para Busca" [selected]') if len(chamadas_select) > 1 else snap_select(base_atual)
+        return "ok"
+
+    base_atual = "https://projudi2.tjpr.jus.br/projudi/lista.do"
+    Passos(chamar_select, CFG, projudi.ALVO_REAL)._escolher("Selecione Para Busca", "tipo de conclusao", "tipo")
+    assert ("browser_select_option", {"target": "f2e3", "values": ["Selecione Para Busca"]}) in chamadas_select
+
+    chamadas_select.clear()
+    base_atual = "https://evil.example/projudi/lista.do"
+    with pytest.raises(Falha):
+        Passos(chamar_select, CFG, projudi.ALVO_REAL)._escolher("Selecione Para Busca", "tipo de conclusao", "tipo")
+    assert not any(n == "browser_select_option" for n, _ in chamadas_select)
+
+
 def test_link_do_orgao_sem_caixa_acento_e_espacos():
     pagina = _pagina("mesa")
     assert link_do_orgao(pagina, "10ª CÂMARA CÍVEL").ref == "f3e16"
@@ -291,8 +487,32 @@ def test_select_ambiguo_falha():
 
 @pytest.mark.parametrize(
     "href, esperado",
-    [("javascript:ordenar('dataRecebimento','ASC')", "ASC"), ("javascript:ordenar('dataRecebimento','DESC');", "DESC"),
-     ("javascript:ordenar('x','asc')", "ASC"), ("javascript:ordenar('ASC','x')", None), ("", None), ("#", None)],
+    [
+        ("javascript:ordenar('dataRecebimento','ASC')", "ASC"),
+        ("javascript:ordenar('dataRecebimento','DESC');", "DESC"),
+        ("javascript:ordenar('x','asc')", "ASC"),
+        ("javascript:ordenar('ASC','x')", None),
+        ("", None),
+        ("#", None),
+        (
+            "javascript:document.forms['conclusaoTurmaJuizBuscaForm']['conclusaoPageNumber'].value='1';"
+            "document.forms['conclusaoTurmaJuizBuscaForm']['conclusaoSortColumn'].value='ct.dataEnvio';"
+            "document.forms['conclusaoTurmaJuizBuscaForm']['conclusaoSortOrder'].value='ASC';"
+            "document.forms['conclusaoTurmaJuizBuscaForm'].submit();",
+            "ASC",
+        ),
+        (
+            "javascript:document.forms['conclusaoTurmaJuizBuscaForm']['conclusaoPageNumber'].value='1';"
+            "document.forms['conclusaoTurmaJuizBuscaForm']['conclusaoSortColumn'].value='ct.dataEnvio';"
+            "document.forms['conclusaoTurmaJuizBuscaForm']['conclusaoSortOrder'].value='DESC';"
+            "document.forms['conclusaoTurmaJuizBuscaForm'].submit();",
+            "DESC",
+        ),
+        ("https://exemplo.test/?x=conclusaoSortOrder].value='ASC'", None),
+        ("javascript:document.forms['f']['outroCampo'].value='ASC';document.forms['f'].submit();", None),
+        ("javascript:document.forms['f']['conclusaoSortOrder'].value='ASC';", None),
+        ("javascript:document.forms['f']['conclusaoSortOrder'].value='INVALIDO';document.forms['f'].submit();", None),
+    ],
 )
 def test_ordem_proposta(href, esperado):
     assert ordem_proposta(href) == esperado
@@ -458,6 +678,81 @@ def test_conexao_que_falha_e_sem_conexao_sem_abrir_aba(como):
         passos.executar()
     assert falha.value.mensagem == SEM_CONEXAO and not passos.conectou
     assert [a for n, a in site.chamadas if n == "browser_tabs"] == [{"action": "list"}]  # nenhuma aba nova
+
+
+def test_conexao_alvo_fechado_tenta_mais_uma_vez_e_conclui(caplog):
+    site = SiteGravado()
+    tentativas = 0
+
+    def chamar(nome, argumentos, limite_s):
+        nonlocal tentativas
+        if nome == "browser_tabs" and argumentos.get("action") == "list":
+            tentativas += 1
+            if tentativas == 1:
+                raise mcp.ErroFerramenta("a ferramenta respondeu com erro", codigo="alvo_fechado")
+        return site(nome, argumentos, limite_s)
+
+    relogio = Relogio()
+    passos = Passos(chamar, CFG, ALVO, lambda: False, LIMITES, relogio, relogio.dormir)
+    passos._abrir_aba()
+    assert tentativas == 2 and passos.conectou
+    assert relogio.agora == 1.0
+    assert [a for n, a in site.chamadas if n == "browser_tabs"] == [{"action": "list"}, {"action": "new", "url": CFG.url}]
+    assert "alvo_fechado" in caplog.text and "http" not in caplog.text
+
+
+def test_conexao_alvo_fechado_falha_na_segunda_tentativa_e_sem_conexao(caplog):
+    chamadas = []
+
+    def chamar(nome, argumentos, limite_s):
+        chamadas.append((nome, dict(argumentos)))
+        raise mcp.ErroFerramenta("a ferramenta respondeu com erro", codigo="alvo_fechado")
+
+    relogio = Relogio()
+    passos = Passos(chamar, CFG, ALVO, lambda: False, LIMITES, relogio, relogio.dormir)
+    with pytest.raises(Falha) as falha:
+        passos._abrir_aba()
+    assert falha.value.mensagem == SEM_CONEXAO and not passos.conectou
+    assert chamadas == [("browser_tabs", {"action": "list"}), ("browser_tabs", {"action": "list"})]
+    assert relogio.agora == 1.0
+    assert "alvo_fechado" in caplog.text
+
+
+@pytest.mark.parametrize("codigo", ["desconectado", ""])
+def test_conexao_outro_erro_ferramenta_nao_tenta_de_novo(codigo, caplog):
+    chamadas = []
+
+    def chamar(nome, argumentos, limite_s):
+        chamadas.append((nome, dict(argumentos)))
+        raise mcp.ErroFerramenta("a ferramenta respondeu com erro", codigo=codigo)
+
+    relogio = Relogio()
+    passos = Passos(chamar, CFG, ALVO, lambda: False, LIMITES, relogio, relogio.dormir)
+    with pytest.raises(Falha) as falha:
+        passos._abrir_aba()
+    assert falha.value.mensagem == SEM_CONEXAO and not passos.conectou
+    assert chamadas == [("browser_tabs", {"action": "list"})]
+    assert relogio.agora == 0.0
+    if codigo:
+        assert codigo in caplog.text
+
+
+def test_conexao_alvo_fechado_respeita_cancelamento_antes_da_pausa():
+    cancelada = False
+    chamadas = []
+
+    def chamar(nome, argumentos, limite_s):
+        nonlocal cancelada
+        chamadas.append((nome, dict(argumentos)))
+        cancelada = True
+        raise mcp.ErroFerramenta("a ferramenta respondeu com erro", codigo="alvo_fechado")
+
+    relogio = Relogio()
+    passos = Passos(chamar, CFG, ALVO, lambda: cancelada, LIMITES, relogio, relogio.dormir)
+    with pytest.raises(Cancelada):
+        passos._abrir_aba()
+    assert chamadas == [("browser_tabs", {"action": "list"})]
+    assert relogio.agora == 0.0
 
 
 @pytest.mark.parametrize("como", ["falhar_em", "erro_em"])
@@ -651,4 +946,4 @@ def test_alvo_de_teste_nao_vem_da_configuracao():
     config["alvo"] = {"esquema": "http", "host": "127.0.0.1:5000"}
     assert config_projudi(config, "Default") is None
     assert ExecutorProjudi().alvo == projudi.ALVO_REAL and ExecutorProjudi().navegador_de_teste is False
-    assert projudi.ALVO_REAL == Alvo("https", "projudi.tjpr.jus.br", "sso.tjpr.jus.br")
+    assert projudi.ALVO_REAL == Alvo("https", "projudi.tjpr.jus.br", "sso.tjpr.jus.br", frozenset({"projudi2.tjpr.jus.br"}))

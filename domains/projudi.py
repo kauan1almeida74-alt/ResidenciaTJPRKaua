@@ -52,6 +52,7 @@ MAX_CLIQUES_RECEBIMENTO = 4
 NIVEIS_QUADRO = 3  # sem tabela: quanto se sobe a partir do título "Despacho Inicial" para achar o número
 _NUMERO = re.compile(r"\(?\s*\d{1,6}\s*\)?")
 _ORDEM = re.compile(r"'(ASC|DESC)'\s*\)?\s*;?\s*$", re.I)
+_ORDEM_CAMPO = re.compile(r"\[\s*['\"]conclusaoSortOrder['\"]\s*\]\s*\.value\s*=\s*['\"](ASC|DESC)['\"]", re.I)
 _PAPEIS_TITULO = frozenset({"heading", "columnheader", "rowheader", "caption", "legend"})
 _PAPEIS_ACAO = frozenset({"link", "button", "combobox", "listbox", "textbox", "checkbox", "radio"})
 
@@ -93,9 +94,10 @@ class Alvo:
     esquema: str = "https"
     host: str = "projudi.tjpr.jus.br"
     host_login: str = "sso.tjpr.jus.br"
+    hosts_quadro: frozenset[str] = frozenset()
 
 
-ALVO_REAL = Alvo()
+ALVO_REAL = Alvo(hosts_quadro=frozenset({"projudi2.tjpr.jus.br"}))
 
 
 NAVEGACAO_S = 60  # tempo de navegação do Playwright
@@ -222,6 +224,35 @@ def config_projudi(config: dict[str, Any], perfil: str, alvo: Alvo = ALVO_REAL) 
 # --- leitura da página (funções puras, testadas com snapshots fictícios) ---
 
 
+PREFIXO_ENTRAR = "magistrados, servidores"
+
+
+def links_entrar(pagina: Pagina) -> list[No]:
+    """Card/botão/link de entrada "Magistrados, Servidores" (aceita vírgula final e subtítulo)."""
+    diretos = [
+        n for n in pagina.com_papel("link", "button")
+        if normalizar(n.nome).startswith(PREFIXO_ENTRAR)
+    ]
+    if diretos:
+        return diretos
+    achados: list[No] = []
+    vistos: set[int] = set()
+    for n in pagina.nos:
+        if not n.texto or not normalizar(n.texto).startswith(PREFIXO_ENTRAR):
+            continue
+        ancestrais = list(pagina.ancestrais(n))
+        if any(a.texto and normalizar(a.texto).startswith(PREFIXO_ENTRAR) for a in ancestrais):
+            continue
+        alvo = next((a for a in ancestrais if a.papel in ("link", "button")), None)
+        if alvo is None:
+            clicaveis = [no for no in [n, *ancestrais] if no.ref and "cursor=pointer" in no.marcas]
+            alvo = clicaveis[-1] if clicaveis else (n if n.ref else None)
+        if alvo is not None and alvo.indice not in vistos:
+            vistos.add(alvo.indice)
+            achados.append(alvo)
+    return achados
+
+
 def links_com_nome(pagina: Pagina, nome: str) -> list[No]:
     alvo = normalizar(nome)
     return [n for n in pagina.com_papel("link") if normalizar(n.nome) == alvo]
@@ -241,9 +272,17 @@ def tem_campo_de_senha(pagina: Pagina) -> bool:
     return any(n.papel == "textbox" and any(p in normalizar(n.nome) for p in ("senha", "password")) for n in pagina.nos)
 
 
+def _nome_orgao_casa(nome: str, alvo: str) -> bool:
+    normalizado = normalizar(nome)
+    if normalizado == alvo:
+        return True
+    return bool(re.fullmatch(rf"{re.escape(alvo)}\s*\(\s*\d+\s*\)", normalizado))
+
+
 def link_do_orgao(pagina: Pagina, orgao: str) -> No | None | str:
-    """Link do órgão; "ambiguo" se houver mais de um (mesmo depois de olhar só os recursais)."""
-    achados = links_com_nome(pagina, orgao)
+    """Link do órgão (com ou sem contador numérico final); "ambiguo" se houver mais de um."""
+    alvo = normalizar(orgao)
+    achados = [n for n in pagina.com_papel("link") if _nome_orgao_casa(n.nome, alvo)]
     if len(achados) > 1:
         titulo = next((n for n in pagina.nos if "orgaos julgadores recursais" in normalizar(n.texto)), None)
         if titulo is not None:
@@ -259,8 +298,8 @@ def _e_numero(no: No) -> bool:
 
 def titulos_despacho(pagina: Pagina) -> list[No]:
     """Nós cujo texto é "Despacho Inicial" (o mais interno de cada grupo)."""
-    achados = [n for n in pagina.nos if normalizar(n.texto).rstrip(":").strip() == "despacho inicial"]
-    return [n for n in achados if not any(normalizar(d.texto).rstrip(":").strip() == "despacho inicial" for d in pagina.descendentes(n))]
+    achados = [n for n in pagina.nos if normalizar(n.texto).rstrip(":(").strip() == "despacho inicial"]
+    return [n for n in achados if not any(normalizar(d.texto).rstrip(":(").strip() == "despacho inicial" for d in pagina.descendentes(n))]
 
 
 def _folha_de_texto(pagina: Pagina, no: No) -> bool:
@@ -303,8 +342,13 @@ def numero_do_despacho(pagina: Pagina) -> No | None | str:
         return "ambiguo" if titulos else None
     titulo = titulos[0]
     ancestrais = list(pagina.ancestrais(titulo))
+    celula = next((a for a in ancestrais if a.papel == "cell"), None)
     tabela = next((a for a in ancestrais if a.papel in ("rowgroup", "table")), None)
-    blocos = [tabela] if tabela is not None else ancestrais[:NIVEIS_QUADRO]
+    celula_propria = celula is not None and (titulo.texto.rstrip().endswith("(") or not _parece_titulo(pagina, titulo))
+    if celula is not None and celula_propria:
+        blocos = [celula]
+    else:
+        blocos = [b for b in (celula, tabela) if b is not None] or ancestrais[:NIVEIS_QUADRO]
     for bloco in blocos:
         dentro = pagina.descendentes(bloco)
         numeros = [n for n in dentro if _e_numero(n) and n.indice > titulo.indice]
@@ -365,8 +409,17 @@ def link_recebimento(pagina: Pagina) -> No | None | str:
 
 
 def ordem_proposta(href: str) -> str | None:
-    """'ASC' ou 'DESC' no fim do href do link (a próxima ordem que o link propõe)."""
-    achou = _ORDEM.search(href or "")
+    """'ASC' ou 'DESC' proposto pelo link (em conclusaoSortOrder ou no fim do href)."""
+    texto = (href or "").lstrip()
+    baixo = texto.lower()
+    if not baixo.startswith("javascript:"):
+        return None
+    if "conclusaosortorder" in baixo:
+        if ".submit()" not in baixo:
+            return None
+        achou = _ORDEM_CAMPO.search(texto)
+        return achou.group(1).upper() if achou else None
+    achou = _ORDEM.search(texto)
     return achou.group(1).upper() if achou else None
 
 
@@ -440,15 +493,27 @@ class Passos:
     def _no_projudi(self, pagina: Pagina) -> bool:
         return pagina.esquema == self.alvo.esquema and pagina.host == self.alvo.host
 
+    def _host_quadro_ok(self, base: str) -> bool:
+        try:
+            esquema = urlsplit(base).scheme
+        except ValueError:
+            return False
+        if esquema != self.alvo.esquema:
+            return False
+        host = host_de(base)
+        return host == self.alvo.host or host in self.alvo.hosts_quadro
+
     def _olhar(self) -> Pagina:
         try:
             return ler(self._ferramenta("browser_snapshot", {}))
-        except mcp.ErroFerramenta:
+        except mcp.ErroFerramenta as erro:
+            if erro.codigo:
+                log.warning("Projudi: falha ao ler a página (%s).", erro.codigo)
             return Pagina("", [])  # página trocando no meio da leitura: tenta de novo
 
     def _clicar(self, no: No) -> None:
         # O elemento tem de estar num documento (aba ou quadro) do próprio Projudi.
-        if not no.ref or host_de(no.base) != self.alvo.host:
+        if not no.ref or not self._host_quadro_ok(no.base):
             raise self._falha()
         try:
             self._ferramenta("browser_click", {"target": no.ref})
@@ -515,12 +580,22 @@ class Passos:
     def _abrir_aba(self) -> None:
         self.passo = 0
         # 1) Só conectar (listar as abas da sessão): falhou aqui, nada do Projudi foi aberto.
-        try:
-            self._ferramenta("browser_tabs", {"action": "list"}, self.limites.conexao_s)
-        except mcp.ErroFerramenta:
-            raise Falha(SEM_CONEXAO) from None
-        except Falha as falha:
-            raise falha if falha.mensagem == TETO else Falha(SEM_CONEXAO) from None
+        for tentativa in range(2):
+            try:
+                self._ferramenta("browser_tabs", {"action": "list"}, self.limites.conexao_s)
+                break
+            except mcp.ErroFerramenta as erro:
+                if erro.codigo == "alvo_fechado" and tentativa == 0:
+                    log.warning("Projudi: falha ao conectar (%s); tentando mais uma vez.", erro.codigo)
+                    if self._cancelada():
+                        raise Cancelada() from None
+                    self._dormir(1.0)
+                    continue
+                if erro.codigo:
+                    log.warning("Projudi: falha ao conectar (%s).", erro.codigo)
+                raise Falha(SEM_CONEXAO) from None
+            except Falha as falha:
+                raise falha if falha.mensagem == TETO else Falha(SEM_CONEXAO) from None
         self.conectou = True
         # 2) Aba nova. Erro ou tempo esgotado aqui pode ter deixado a aba aberta: não abre outra.
         try:
@@ -538,7 +613,7 @@ class Passos:
             nonlocal clicou
             if link_do_orgao(pagina, self.cfg.orgao_julgador) is not None or tem_texto(pagina, "Órgãos julgadores recursais"):
                 return True  # já dentro
-            links = links_com_nome(pagina, "Magistrados, Servidores")
+            links = links_entrar(pagina)
             if len(links) > 1:
                 raise self._falha()
             if links and not clicou:
@@ -576,7 +651,7 @@ class Passos:
             )
             if item.selecionado:
                 return
-            if not caixa.ref or host_de(caixa.base) != self.alvo.host:
+            if not caixa.ref or not self._host_quadro_ok(caixa.base):
                 raise self._falha(chave)
             try:
                 self._ferramenta("browser_select_option", {"target": caixa.ref, "values": [item.nome]})
