@@ -28,6 +28,8 @@ As ferramentas são só `mcp__playwright__*`, no modo extensão (Chrome do usuá
 
 ## Etapas
 
+**Ordem de abertura (define a ordem das abas, pois toda aba nova entra no fim):** 1 Login TJPR, 7 Trello (só abrir), 2 General, 4 Planilha Gabinete, 3 Kauan, 5 Segunda planilha, 6 Projudi. Os números são os das etapas abaixo. As abas ficam no grupo "Gabinete" do Chrome, criado pela extensão (`--session-name`); nunca tire uma aba do grupo.
+
 1. **Login TJPR** (`tjpr-login`). Abra `url`: é o endereço do botão "INTRANET TJPR", que leva direto à tela de login.
    - Se abrir a Intranet já logada, conclua.
    - Em "Informe seu usuário", preencha `usuario_tjpr` se estiver vazio. Se o campo "Senha" já estiver preenchido pelo navegador, clique em "ENTRAR" (aprovado em 19/12/2026).
@@ -50,7 +52,7 @@ As ferramentas são só `mcp__playwright__*`, no modo extensão (Chrome do usuá
 
 Ao terminar as etapas, liste as abas com `browser_tabs` (listar).
 1. Se existir uma aba `about:blank` (título vazio, sem conteúdo, criada pela extensão ao conectar), feche-a com `browser_tabs` (`close`, com o `index` dela). Feche só essa aba: nunca feche as das etapas nem as que o usuário já tinha abertas, e não mexa em nenhum link. Se a aba em branco for a única que sobrou, não feche.
-2. Resultado final esperado da tela, da esquerda para a direita: Intranet TJPR, Trello, SharePoint General, SharePoint Kauan, Planilha Gabinete, Segunda planilha, Projudi. Deixe **a aba da Intranet TJPR selecionada** (`browser_tabs` com `select`), já logada e com o painel à vista.
+2. Resultado final esperado da tela, da esquerda para a direita, todas no grupo "Gabinete": Intranet TJPR, Trello, SharePoint General, Planilha Gabinete, SharePoint Kauan, Segunda planilha, Projudi. Deixe **a aba da Intranet TJPR selecionada** (`browser_tabs` com `select`), já logada e com o painel à vista.
 
 ## Fim
 
