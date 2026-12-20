@@ -1,4 +1,55 @@
-# Plugin "rotina"
+# Automação do Gabinete (Residência TJPR)
+
+Sistema local para a rotina de trabalho no gabinete: um painel em `http://127.0.0.1:8780` com atalhos, a rotina de abertura numa linha do tempo e avisos. Visual: Opção B, "Institucional claro".
+
+O botão "Iniciar rotina" abre a Intranet do TJPR no Chrome, aperta ENTRAR com o usuário e a senha que o Chrome já salvou (só na página de login do TJPR; se não der, pede o login) e, depois que você digita o código de uso único e confirma o login, abre os demais sistemas, cada um na janela da sua tela. O filtro do Projudi e a escolha da aba da planilha ficam na rotina completa com o Claude.
+
+## Pilha
+
+- Back-end: Python 3.13 com FastAPI e Uvicorn (`main.py`, `core/`, `domains/`, `routers/`, testes em `tests/`).
+- Front-end: React + Vite + TypeScript em `frontend/`, testes com Vitest.
+- Detalhes da estrutura e da segurança: `docs/arquitetura.md`.
+
+## Preparar (uma vez)
+
+Na pasta do projeto, no PowerShell:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe" -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+npm --prefix frontend install
+Copy-Item config\acessos.exemplo.json config\acessos.local.json
+```
+
+Depois preencha `config/acessos.local.json` (usuário, e-mail, links e, se quiser, `titulo_painel` e a lista `atalhos`). Esse arquivo fica fora do Git.
+
+## Usar
+
+Dê dois cliques em `iniciar-painel.cmd`. Ele confere se a porta 8780 está livre (se o painel já estiver aberto, avisa "O painel já está aberto. Feche a janela do painel antigo e rode de novo." e para), recompila o front-end quando algum fonte mudou, sobe o servidor e só abre o navegador depois que o painel responder. Para parar, feche a janela preta.
+
+## Desenvolver
+
+1. Back-end em modo de desenvolvimento: `$env:PAINEL_DEV="1"; .venv\Scripts\python.exe main.py` (sem `PAINEL_DEV=1`, o back-end recusa os POST vindos do Vite).
+2. Front-end com recarga automática: `npm run dev` (abre em `http://127.0.0.1:5173` e repassa `/api` para o back-end).
+3. Depois de mudar o front-end: `npm run build`.
+
+Testes, um arquivo por vez e só com dados fictícios:
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests/test_etapas.py
+```
+
+```powershell
+cd frontend; npx vitest run src/rotina.test.ts
+```
+
+## OneDrive
+
+A pasta está no OneDrive. O `.gitignore` deixa `.venv/`, `frontend/node_modules/` e `frontend/dist/` fora do Git, mas o OneDrive sincroniza essas pastas (milhares de arquivos). Se incomodar, marque-as no OneDrive para não sincronizar ou mova o projeto para fora do OneDrive.
+
+---
+
+# Plugin "rotina" (estudos)
 
 Estudos para TRT, advocacia e organização pessoal no Claude Code.
 

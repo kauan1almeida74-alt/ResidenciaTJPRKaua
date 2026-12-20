@@ -1,0 +1,15 @@
+{
+  "name": "gabinete-automacao",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Painel local e automações da rotina do gabinete. Front-end em frontend/ (React + Vite + TypeScript); back-end em FastAPI (main.py).",
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "instalar": "npm --prefix frontend install",
+    "build": "npm --prefix frontend run build",
+    "dev": "npm --prefix frontend run dev",
+    "test": "npm --prefix frontend test",
+    "start": ".venv\\Scripts\\python.exe main.py"
+  },
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,125 @@
+{
+  "_aviso": "Copie para config/acessos.local.json e preencha. O arquivo .local.json fica fora do Git.",
+  "usuario_tjpr": "SEU_USUARIO_TJPR (CPF, só números)",
+  "email_institucional": "SEU_EMAIL_INSTITUCIONAL",
+  "titulo_painel": "TÍTULO DO CABEÇALHO DO PAINEL (opcional)",
+  "monitores": 1,
+  "perfil_chrome": "Default",
+  "espera_login_minutos": 5,
+  "etapas": [
+    {
+      "id": "tjpr-login",
+      "nome": "Login TJPR (Intranet)",
+      "url": "COLE_AQUI_O_ENDERECO_DO_BOTAO_INTRANET",
+      "tela": "principal"
+    },
+    {
+      "id": "sharepoint-general",
+      "nome": "SharePoint - pasta General",
+      "url": "COLE_O_LINK_AQUI",
+      "pasta_esperada": "General",
+      "tela": "principal"
+    },
+    {
+      "id": "sharepoint-kauan",
+      "nome": "SharePoint - pasta Kauan",
+      "url": "COLE_O_LINK_AQUI",
+      "pasta_esperada": "Kauan",
+      "tela": "secundaria"
+    },
+    {
+      "id": "planilha-gabinete",
+      "nome": "Planilha Gabinete (aba do mês mais recente)",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "planilha-2",
+      "nome": "Segunda planilha",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "projudi",
+      "nome": "Projudi - Despacho Inicial do localizador",
+      "url": "https://projudi.tjpr.jus.br/projudi/",
+      "orgao_julgador": "10ª CÂMARA CÍVEL",
+      "localizador": "SEU_NOME_NO_LOCALIZADOR",
+      "tela": "principal"
+    },
+    {
+      "id": "trello",
+      "nome": "Trello do gabinete",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    }
+  ],
+  "atalhos": [
+    {
+      "id": "intranet",
+      "nome": "Intranet TJPR",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "sharepoint",
+      "nome": "SharePoint (pasta gabinete)",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "planilha-gabinete",
+      "nome": "Planilha Gabinete",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "planilha-correcoes",
+      "nome": "Planilha de correções",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "teams",
+      "nome": "Teams",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "outlook",
+      "nome": "E-mail institucional (Outlook)",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    },
+    {
+      "id": "emap",
+      "nome": "EMAP",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "projudi",
+      "nome": "Projudi",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "siga",
+      "nome": "SIGA Comunicados",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "eproc",
+      "nome": "Curso EPROC",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "principal"
+    },
+    {
+      "id": "trello",
+      "nome": "Trello",
+      "url": "COLE_O_LINK_AQUI",
+      "tela": "secundaria"
+    }
+  ]
+}
