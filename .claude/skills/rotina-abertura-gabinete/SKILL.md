@@ -44,7 +44,13 @@ As ferramentas são só `mcp__playwright__*`, no modo extensão (Chrome do usuá
    5. Role até o botão "Filtrar" e clique.
    6. Clique no cabeçalho "Recebimento" e espere a página recarregar. Clique de novo. Para conferir a ordem sem imagem, olhe o link "Recebimento": se ele termina em `'ASC'`, a ordem atual já é decrescente (seta para baixo). Se não, clique mais uma vez. Pare aí.
    Na resposta, informe só quantos registros foram encontrados.
-7. **Trello** (`trello`). Abra `url`. Se já estiver logado, conclua; senão, espere o login do usuário. Tempo esgotado: aviso "Você não fez o login no Trello".
+7. **Trello** (`trello`). Para a aba ficar em 2º lugar na janela (logo depois da Intranet TJPR), **abra `url` logo depois de concluir a etapa 1**, antes da etapa 2, e não espere o login ali. Siga com as etapas 2 a 6. Só no fim, antes de arrumar as abas, volte à aba do Trello (`browser_tabs` com `select`): se já estiver logado, conclua; senão, espere o login do usuário. Tempo esgotado: aviso "Você não fez o login no Trello".
+
+## Arrumar as abas no fim
+
+Ao terminar as etapas, liste as abas com `browser_tabs` (listar).
+1. Se existir uma aba `about:blank` (título vazio, sem conteúdo, criada pela extensão ao conectar), feche-a com `browser_tabs` (`close`, com o `index` dela). Feche só essa aba: nunca feche as das etapas nem as que o usuário já tinha abertas, e não mexa em nenhum link. Se a aba em branco for a única que sobrou, não feche.
+2. Resultado final esperado da tela, da esquerda para a direita: Intranet TJPR, Trello, SharePoint General, SharePoint Kauan, Planilha Gabinete, Segunda planilha, Projudi. Deixe **a aba da Intranet TJPR selecionada** (`browser_tabs` com `select`), já logada e com o painel à vista.
 
 ## Fim
 
