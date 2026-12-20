@@ -1,0 +1,50 @@
+### Open tabs
+- 0: [Login fictício](http://localhost:5000/sso/auth?state=<redacted>&nonce=<redacted>&volta=mesa)
+- 1: (current) [Projudi (falso)](http://127.0.0.1:5000/projudi/mesa)
+### Page
+- Page URL: http://127.0.0.1:5000/projudi/mesa
+- Page Title: Projudi (falso)
+### Snapshot r5
+```yaml
+- generic [ref=f2e1]:
+  - generic [ref=f2e2]:
+    - text: Projudi
+    - link "Sair" [ref=f2e3] [cursor=pointer]:
+      - /url: "#sair"
+  - iframe [active] [ref=f2e4]:
+    - /baseURI: http://127.0.0.1:5000/projudi/orgao?id=1
+    - generic [active] [ref=f3e1]:
+      - heading "Mesa do órgão (fictício)" [level=2] [ref=f3e2]
+      - table [ref=f3e3]:
+        - rowgroup [ref=f3e4]:
+          - row [ref=f3e5]:
+            - columnheader "Conclusos" [ref=f3e6]
+          - row [ref=f3e7]:
+            - cell "Normal" [ref=f3e8]
+            - cell [ref=f3e9]:
+              - link "(7)" [ref=f3e10] [cursor=pointer]:
+                - /url: /projudi/lista?orgao=1&quadro=conclusos
+      - table [ref=f3e11]:
+        - rowgroup [ref=f3e12]:
+          - row [ref=f3e13]:
+            - columnheader "Despacho Inicial" [ref=f3e14]
+          - row [ref=f3e15]:
+            - cell "Normal" [ref=f3e16]
+            - cell [ref=f3e17]:
+              - link "(12)" [ref=f3e18] [cursor=pointer]:
+                - /url: /projudi/lista?orgao=1&quadro=despacho
+          - row [ref=f3e19]:
+            - cell "Urgente" [ref=f3e20]
+            - cell [ref=f3e21]:
+              - link "(3)" [ref=f3e22] [cursor=pointer]:
+                - /url: /projudi/lista?orgao=1&quadro=urgente
+      - table [ref=f3e23]:
+        - rowgroup [ref=f3e24]:
+          - row [ref=f3e25]:
+            - columnheader "Decisão" [ref=f3e26]
+          - row [ref=f3e27]:
+            - cell "Normal" [ref=f3e28]
+            - cell [ref=f3e29]:
+              - link "(5)" [ref=f3e30] [cursor=pointer]:
+                - /url: /projudi/lista?orgao=1&quadro=decisao
+```

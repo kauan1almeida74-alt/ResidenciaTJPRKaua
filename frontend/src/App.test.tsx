@@ -282,3 +282,119 @@ describe("painel", () => {
     await waitFor(() => expect(screen.getByText("Servidor local fora do ar")).toBeTruthy());
   });
 });
+
+describe("login percebido e Projudi automático", () => {
+  const ETAPAS = {
+    monitores: 1,
+    etapas: [
+      { id: "tjpr-login", nome: "Login fictício", tela: "principal" },
+      { id: "projudi", nome: "Sistema fictício", tela: "principal" },
+    ],
+    atalhos: [],
+  };
+  type Estado = { login?: string; projudi?: string; projudi_mensagem?: string };
+
+  /** Servidor fictício: `estado` é lido a cada consulta de /api/rotina/estado. */
+  function servidor(estado: () => Estado | Promise<Estado>, projudiAutomatico = false) {
+    const buscar = simularServidor(ETAPAS);
+    buscar.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/saude") return respostaJson({ ok: true });
+      if (url === "/api/etapas") return respostaJson(ETAPAS);
+      if (url === "/api/sessao") return respostaJson({ chave: "chave-ficticia" });
+      if (url === "/api/rotina/estado") return respostaJson(await estado());
+      if (url === "/api/avisar") return respostaJson({ ok: true });
+      const { grupo } = JSON.parse(init?.body as string);
+      return grupo === "login"
+        ? respostaJson({ abertas: [ETAPAS.etapas[0]], entrar: true, detecta_login: true, espera_s: 120 })
+        : respostaJson({ abertas: [ETAPAS.etapas[1]], projudi_automatico: projudiAutomatico });
+    });
+    return buscar;
+  }
+
+  const passar = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  async function iniciar() {
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Iniciar rotina" }));
+    await screen.findByRole("button", { name: "Já fiz o login" });
+    return container;
+  }
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it("segue sozinho quando o login é percebido, abrindo as demais uma vez", async () => {
+    let n = 0;
+    const buscar = servidor(() => {
+      if (++n === 1) throw new TypeError("Failed to fetch");
+      return { login: n === 2 ? "esperando" : "feito" };
+    });
+    const container = await iniciar();
+    expect(screen.getByText("Código de uso único · espera de até 2 min")).toBeTruthy();
+    await passar(7000);
+    expect(estadosDe(container)).toEqual(["concluida", "concluida"]);
+    expect(chamadas(buscar, "/api/rotina/abrir")).toHaveLength(2);
+    expect(chamadas(buscar, "/api/rotina/estado")).toHaveLength(3);
+  });
+
+  it("não sobrepõe consultas e ignora o 'feito' atrasado depois do clique", async () => {
+    let soltar: (e: Estado) => void = () => undefined;
+    const buscar = servidor(() => new Promise<Estado>((r) => (soltar = r)));
+    const container = await iniciar();
+    await passar(8000);
+    expect(chamadas(buscar, "/api/rotina/estado")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Já fiz o login" }));
+    await act(async () => soltar({ login: "feito" }));
+    await passar(4000);
+    expect(estadosDe(container)).toEqual(["concluida", "concluida"]);
+    expect(chamadas(buscar, "/api/rotina/abrir")).toHaveLength(2);
+  });
+
+  it("'tempo' para a rotina e avisa o Windows uma vez", async () => {
+    const buscar = servidor(() => ({ login: "tempo" }));
+    const container = await iniciar();
+    await passar(6000);
+    expect(estadosDe(container)).toEqual(["falhou", "aguardando"]);
+    expect(screen.getByText("Login não feito em 2 min")).toBeTruthy();
+    expect(chamadas(buscar, "/api/avisar")).toHaveLength(1);
+    expect(chamadas(buscar, "/api/rotina/estado")).toHaveLength(1);
+  });
+
+  it("'indisponivel' para de consultar e pede o clique", async () => {
+    const buscar = servidor(() => ({ login: "indisponivel" }));
+    await iniciar();
+    await passar(8000);
+    expect(chamadas(buscar, "/api/rotina/estado")).toHaveLength(1);
+    expect(screen.getByText(/depois clique em "Já fiz o login"/, { selector: "#pedido-login" })).toBeTruthy();
+    expect(screen.getByText(/o painel não consegue perceber o login/)).toBeTruthy();
+  });
+
+  it("acompanha o Projudi até concluir", async () => {
+    let projudi = "andamento";
+    const buscar = servidor(() => ({ login: "feito", projudi }), true);
+    const container = await iniciar();
+    await passar(5000);
+    expect(estadosDe(container)).toEqual(["concluida", "andamento"]);
+    projudi = "concluida";
+    await passar(3000);
+    expect(estadosDe(container)).toEqual(["concluida", "concluida"]);
+    expect(screen.getByText("Filtrado pelo localizador e ordenado por Recebimento.")).toBeTruthy();
+    const total = chamadas(buscar, "/api/rotina/estado").length;
+    await passar(6000);
+    expect(chamadas(buscar, "/api/rotina/estado")).toHaveLength(total);
+  });
+
+  it("cancelar durante o Projudi para as consultas", async () => {
+    const buscar = servidor(() => ({ login: "feito", projudi: "andamento" }), true);
+    await iniciar();
+    await passar(5000);
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar rotina" }));
+    const total = chamadas(buscar, "/api/rotina/estado").length;
+    await passar(6000);
+    expect(chamadas(buscar, "/api/rotina/estado")).toHaveLength(total);
+    expect(screen.getByText(/a automação já iniciada no Chrome pode continuar/)).toBeTruthy();
+  });
+});

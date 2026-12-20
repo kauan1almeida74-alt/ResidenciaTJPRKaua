@@ -179,8 +179,10 @@ def test_login_abre_so_a_etapa_tjpr_login(sistema, cliente, real):
     assert resposta.status_code == 200
     assert resposta.json() == {
         "abertas": [{"id": "tjpr-login", "nome": "Login fictício", "tela": "principal"}], "simulado": False, "entrar": True,
+        "detecta_login": True, "espera_s": 300,
     }
     assert sistema.entradas == [101]  # ENTRAR falso, só na janela nova
+    assert sistema.observacoes == [(101, 300)]  # observação (falsa) na mesma janela
     assert len(sistema.comandos) == 1
     comando = sistema.comandos[0]
     assert "--new-window" in comando and "--profile-directory=Perfil Ficticio 1" in comando
@@ -328,3 +330,223 @@ def test_get_continua_e_outros_metodos_dao_405(cliente):
             assert cliente.request(metodo, rota, headers=cab, content="{}").status_code == 405
     # GET numa rota só de POST cai na rota genérica de /api: 404, sem abrir nada.
     assert cliente.get(ABRIR).status_code in (404, 405)
+
+
+# --- detecção do login e Projudi automático (aprovados em 2026-12-19): só peças falsas ---
+
+ESTADO = "/api/rotina/estado"
+URL_PROJUDI = "https://projudi.tjpr.jus.br/projudi/"
+
+
+def _config_projudi(tmp_path, tela="principal", **extra):
+    config = json.loads((FIXTURES / "acessos.ficticio.json").read_text(encoding="utf-8"))
+    config["etapas"].append({
+        "id": "projudi", "nome": "Projudi fictício", "url": URL_PROJUDI, "tela": tela,
+        "orgao_julgador": "10ª CÂMARA CÍVEL", "localizador": "SERVIDOR FICTICIO A",
+    })
+    config.update(extra)
+    caminho = tmp_path / "acessos.json"
+    caminho.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    return caminho
+
+
+def _urls(sistema):
+    return [[a for a in c if a.startswith("https://")] for c in sistema.comandos]
+
+
+def test_estado_inicial_e_so_get(cliente):
+    resposta = cliente.get(ESTADO)
+    assert resposta.status_code == 200
+    assert resposta.json() == {"login": "parado", "projudi": "parado", "projudi_mensagem": ""}
+    cab = {CABECALHO: _chave(cliente), "Content-Type": "application/json"}
+    for metodo in ("POST", "PUT", "DELETE", "PATCH"):
+        assert cliente.request(metodo, ESTADO, headers=cab, content="{}").status_code == 405
+
+
+def test_login_detectado_aparece_no_estado(sistema, cliente, real):
+    resposta = _post(cliente, ABRIR, {"grupo": "login", "monitores": 1})
+    assert resposta.json()["detecta_login"] is True
+    assert cliente.get(ESTADO).json()["login"] == "feito"
+
+
+def test_login_simulado_nao_observa(sistema, cliente):
+    resposta = _post(cliente, ABRIR, {"grupo": "login", "monitores": 1}).json()
+    assert resposta["detecta_login"] is False and resposta["espera_s"] == 300
+    assert sistema.observacoes == []
+    assert cliente.get(ESTADO).json()["login"] == "parado"
+
+
+@pytest.mark.parametrize("minutos, segundos", [(10, 600), (1, 60), (30, 1800), (31, 300), (0, 300), ("10", 300), (True, 300)])
+def test_espera_do_login_vem_da_configuracao(sistema, pasta_front, tmp_path, real, minutos, segundos):
+    cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path, espera_login_minutos=minutos))
+    resposta = _post(cliente, ABRIR, {"grupo": "login", "monitores": 1}).json()
+    assert resposta["espera_s"] == segundos
+    assert sistema.observacoes == [(101, segundos)]
+
+
+def test_login_sem_janela_nova_nao_observa(sistema, pasta_front, real):
+    lancador = sistema.lancador()
+    lancador.esperar_nova = lambda _chrome, _antes: None
+    app = criar_app(config_local=FIXTURES / "acessos.ficticio.json", pasta_front=pasta_front, lancador=lancador, automacao=sistema.automacao())
+    resposta = _post(TestClient(app, base_url=BASE), ABRIR, {"grupo": "login", "monitores": 1}).json()
+    assert resposta["detecta_login"] is False and sistema.observacoes == []
+
+
+def test_demais_com_projudi_automatico_nao_abre_o_projudi_pelo_chrome(sistema, pasta_front, tmp_path, real):
+    cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path, chave_extensao="ChaveFicticia123"))
+    resposta = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1})
+    assert resposta.status_code == 200
+    corpo = resposta.json()
+    assert corpo["projudi_automatico"] is True and corpo["entrar"] is False
+    assert [a["id"] for a in corpo["abertas"]] == ["pasta", "sem-tela", "projudi"]  # continua em "abertas"
+    assert URL_PROJUDI not in sum(sistema.comandos, [])
+    assert _urls(sistema) == [["https://example.com/pasta"], ["https://example.com/x"]]  # principal por último
+    cfg = sistema.executor.execucoes[0]
+    assert (cfg.url, cfg.orgao_julgador, cfg.localizador, cfg.perfil) == (URL_PROJUDI, "10ª CÂMARA CÍVEL", "SERVIDOR FICTICIO A", "Perfil Ficticio 1")
+    estado = cliente.get(ESTADO)
+    assert estado.json() == {"login": "parado", "projudi": "concluida", "projudi_mensagem": ""}
+    for texto in (resposta.text, estado.text):
+        assert "ChaveFicticia123" not in texto and "projudi.tjpr" not in texto and "SERVIDOR" not in texto
+
+
+def test_projudi_unica_aba_da_tela_nao_abre_janela_vazia(sistema, pasta_front, tmp_path, real):
+    config = json.loads(_config_projudi(tmp_path, tela="secundaria").read_text(encoding="utf-8"))
+    # O Projudi fica sozinho na secundária.
+    config["etapas"] = [e for e in config["etapas"] if not (isinstance(e, dict) and e.get("id") == "pasta")]
+    caminho = tmp_path / "so-projudi.json"
+    caminho.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    corpo = _post(novo_cliente(sistema, pasta_front, caminho), ABRIR, {"grupo": "demais", "monitores": 2}).json()
+    assert corpo["projudi_automatico"] is True
+    assert _urls(sistema) == [["https://example.com/x"]]  # só a janela principal
+
+
+def test_projudi_como_unica_etapa_nao_chama_o_chrome(sistema, pasta_front, tmp_path, real):
+    config = {"etapas": [
+        {"id": "tjpr-login", "nome": "L", "url": "https://example.com/l"},
+        {"id": "projudi", "nome": "P", "url": URL_PROJUDI, "orgao_julgador": "O", "localizador": "L"},
+    ]}
+    caminho = tmp_path / "c.json"
+    caminho.write_text(json.dumps(config), encoding="utf-8")
+    corpo = _post(novo_cliente(sistema, pasta_front, caminho), ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_automatico"] is True and sistema.comandos == []
+
+
+def test_demais_simulado_nao_automatiza(sistema, pasta_front, tmp_path):
+    cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path))
+    corpo = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["simulado"] is True and corpo["projudi_automatico"] is False
+    assert sistema.executor.execucoes == [] and sistema.comandos == []
+
+
+@pytest.mark.parametrize(
+    "mudanca",
+    [{"orgao_julgador": ""}, {"localizador": None}, {"url": "https://outro.example.com/projudi/"}],
+)
+def test_projudi_incompleto_abre_pelo_chrome(sistema, pasta_front, tmp_path, real, mudanca):
+    config = json.loads(_config_projudi(tmp_path).read_text(encoding="utf-8"))
+    config["etapas"][-1].update(mudanca)
+    caminho = tmp_path / "c.json"
+    caminho.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    corpo = _post(novo_cliente(sistema, pasta_front, caminho), ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_automatico"] is False and sistema.executor.execucoes == []
+    assert config["etapas"][-1]["url"] in sum(sistema.comandos, [])
+
+
+def test_sem_node_abre_o_projudi_pelo_chrome(pasta_front, tmp_path, real):
+    from tests.conftest import ExecutorFalso
+
+    sistema = Sistema()
+    sistema.executor = ExecutorFalso(disponivel=False)
+    corpo = _post(novo_cliente(sistema, pasta_front, _config_projudi(tmp_path)), ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_automatico"] is False
+    assert URL_PROJUDI in sum(sistema.comandos, [])
+
+
+def test_falha_antes_da_aba_abre_o_projudi_pelo_chrome_depois(pasta_front, tmp_path, real):
+    from domains import projudi
+    from tests.conftest import ExecutorFalso
+
+    sistema = Sistema()
+    sistema.executor = ExecutorFalso(resultado=projudi.Resultado("falhou", projudi.SEM_CONEXAO, False))
+    cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path))
+    corpo = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_automatico"] is True
+    assert _urls(sistema) == [["https://example.com/pasta"], ["https://example.com/x"], [URL_PROJUDI]]
+    assert cliente.get(ESTADO).json() == {"login": "parado", "projudi": "falhou", "projudi_mensagem": projudi.SEM_CONEXAO}
+
+
+def test_falha_depois_da_aba_nao_abre_de_novo(pasta_front, tmp_path, real):
+    from domains import projudi
+    from tests.conftest import ExecutorFalso
+
+    sistema = Sistema()
+    sistema.executor = ExecutorFalso(resultado=projudi.Resultado("falhou", projudi.PEDIU_LOGIN, True))
+    cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path))
+    _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1})
+    assert URL_PROJUDI not in sum(sistema.comandos, [])
+    assert cliente.get(ESTADO).json()["projudi_mensagem"] == projudi.PEDIU_LOGIN
+
+
+def test_login_novo_zera_o_projudi(sistema, pasta_front, tmp_path, real):
+    cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path))
+    _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1})
+    assert cliente.get(ESTADO).json()["projudi"] == "concluida"
+    sistema.resposta_login = "tempo"
+    _post(cliente, ABRIR, {"grupo": "login", "monitores": 1})
+    assert cliente.get(ESTADO).json() == {"login": "tempo", "projudi": "parado", "projudi_mensagem": ""}
+
+
+def test_demais_sem_projudi_na_configuracao(sistema, cliente, real):
+    corpo = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_automatico"] is False and sistema.executor.execucoes == []
+
+
+def test_demais_informa_o_teto_da_automacao(sistema, pasta_front, tmp_path, real):
+    from domains import projudi
+
+    cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path))
+    corpo = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_teto_s"] == projudi.TETO_S == 420 and type(corpo["projudi_teto_s"]) is int
+    assert "projudi_teto_s" not in _post(cliente, ABRIR, {"grupo": "login", "monitores": 1}).json()
+
+
+def test_demais_simulado_tambem_informa_o_teto(cliente):
+    corpo = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_teto_s"] == 420 and corpo["projudi_automatico"] is False
+
+
+def test_login_recusado_com_409_nao_descarta_a_rotina(sistema, pasta_front, tmp_path, real):
+    lancador = sistema.lancador()
+    lancador.espera_trava_s = 0.05
+    automacao = sistema.automacao()
+    app = criar_app(config_local=_config_projudi(tmp_path), pasta_front=pasta_front, lancador=lancador, automacao=automacao)
+    cliente = TestClient(app, base_url=BASE)
+    _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1})
+    assert cliente.get(ESTADO).json()["projudi"] == "concluida"
+    geracao = automacao.geracao_rotina()
+    assert lancador._trava.acquire(timeout=1)  # outra abertura em andamento
+    try:
+        assert _post(cliente, ABRIR, {"grupo": "login", "monitores": 1}).status_code == 409
+    finally:
+        lancador._trava.release()
+    assert cliente.get(ESTADO).json()["projudi"] == "concluida"  # nada foi descartado
+    assert automacao.geracao_rotina() == geracao
+    assert _post(cliente, ABRIR, {"grupo": "login", "monitores": 1}).status_code == 200
+    assert cliente.get(ESTADO).json()["projudi"] == "parado"
+
+
+def test_demais_de_rotina_reiniciada_no_meio_nao_comeca_o_projudi(sistema, pasta_front, tmp_path, real):
+    automacao = sistema.automacao()
+    lancador = sistema.lancador()
+    popen_original = lancador.popen
+
+    def popen_e_reiniciar(argumentos):
+        popen_original(argumentos)
+        automacao.reiniciar()  # o usuário reiniciou a rotina enquanto as janelas do "demais" abriam
+
+    lancador.popen = popen_e_reiniciar
+    app = criar_app(config_local=_config_projudi(tmp_path), pasta_front=pasta_front, lancador=lancador, automacao=automacao)
+    corpo = _post(TestClient(app, base_url=BASE), ABRIR, {"grupo": "demais", "monitores": 1}).json()
+    assert corpo["projudi_automatico"] is False
+    assert sistema.executor.execucoes == []
+    assert URL_PROJUDI not in sum(sistema.comandos, [])

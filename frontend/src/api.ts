@@ -1,3 +1,4 @@
+import { ESPERA_LOGIN_S, FOLGA_PROJUDI_S, TETO_PROJUDI_S } from "./rotina";
 import type { DadosPainel, Item, Tela } from "./tipos";
 
 type Buscar = (url: string, init?: RequestInit) => Promise<Response>;
@@ -51,6 +52,35 @@ export interface RespostaAbrir {
   simulado: boolean;
   /** O painel apertou ENTRAR no login do TJPR (só no grupo "login"). */
   entrar: boolean;
+  /** O servidor percebe o login sozinho (só no grupo "login"). */
+  detectaLogin: boolean;
+  /** Segundos de espera do login. */
+  esperaS: number;
+  /** O servidor filtra e ordena o Projudi (só no grupo "demais"). */
+  projudiAutomatico: boolean;
+  /** Quanto o painel espera pelo Projudi: `projudi_teto_s` mais a folga. */
+  tetoProjudiS: number;
+}
+
+const LOGINS = ["parado", "esperando", "feito", "tempo", "indisponivel"] as const;
+const PROJUDIS = ["parado", "andamento", "concluida", "falhou"] as const;
+
+export interface EstadoRotina {
+  login: (typeof LOGINS)[number];
+  projudi: (typeof PROJUDIS)[number];
+  projudiMensagem: string;
+}
+
+/** Lê /api/rotina/estado; valor desconhecido vale "parado". */
+export async function estadoRotina(buscar: Buscar = fetch): Promise<EstadoRotina> {
+  const resposta = await buscar("/api/rotina/estado", { cache: "no-store" });
+  if (!resposta.ok) throw new ErroPainel(MSG_SEM_SERVIDOR, resposta.status);
+  const bruto = (await resposta.json()) as Record<string, unknown>;
+  return {
+    login: LOGINS.find((v) => v === bruto.login) ?? "parado",
+    projudi: PROJUDIS.find((v) => v === bruto.projudi) ?? "parado",
+    projudiMensagem: typeof bruto.projudi_mensagem === "string" ? bruto.projudi_mensagem : "",
+  };
 }
 
 /** Busca a chave da sessão. Guarde-a só na memória. */
@@ -93,7 +123,17 @@ export async function abrirRotina(
   buscar: Buscar = fetch,
 ): Promise<RespostaAbrir> {
   const bruto = await enviar("/api/rotina/abrir", { grupo, monitores }, chave, buscar);
-  return { abertas: lista(bruto.abertas), simulado: bruto.simulado === true, entrar: bruto.entrar === true };
+  const espera = bruto.espera_s;
+  const teto = bruto.projudi_teto_s;
+  return {
+    abertas: lista(bruto.abertas),
+    simulado: bruto.simulado === true,
+    entrar: bruto.entrar === true,
+    detectaLogin: bruto.detecta_login === true,
+    esperaS: typeof espera === "number" && Number.isInteger(espera) && espera > 0 ? espera : ESPERA_LOGIN_S,
+    projudiAutomatico: bruto.projudi_automatico === true,
+    tetoProjudiS: typeof teto === "number" && Number.isFinite(teto) && teto > 0 ? Math.ceil(teto) + FOLGA_PROJUDI_S : TETO_PROJUDI_S,
+  };
 }
 
 export async function avisarUsuario(motivo: "login-tjpr-tempo", chave: string, buscar: Buscar = fetch): Promise<{ simulado: boolean }> {

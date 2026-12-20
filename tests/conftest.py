@@ -3,6 +3,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from domains import login, mcp, projudi
+from domains.automacao import Automacao
 from domains.janelas import Area
 from domains.navegador import LancadorChrome
 from main import criar_app
@@ -18,6 +20,26 @@ def sem_abrir(monkeypatch):
     monkeypatch.setenv("PAINEL_SEM_ABRIR", "1")
     # Sem modo de desenvolvimento, salvo no teste que o liga.
     monkeypatch.delenv("PAINEL_DEV", raising=False)
+    # Nem observação do login (PowerShell) nem Playwright MCP (Node) de verdade, mesmo com a
+    # Automacao padrão: as peças reais são procuradas no módulo na hora do uso.
+    monkeypatch.setattr(login, "disponivel", lambda: False)
+    monkeypatch.setattr(mcp, "localizar_node", lambda *_a, **_k: None)
+
+
+class ExecutorFalso:
+    """Faz o papel do Projudi pelo Playwright: só registra a configuração e devolve um resultado fixo."""
+
+    def __init__(self, disponivel: bool = True, resultado: projudi.Resultado | None = None):
+        self._disponivel = disponivel
+        self.resultado = resultado or projudi.Resultado("concluida", "", True)
+        self.execucoes: list[projudi.ConfigProjudi] = []
+
+    def disponivel(self) -> bool:
+        return self._disponivel
+
+    def __call__(self, cfg: projudi.ConfigProjudi, _cancelada) -> projudi.Resultado:
+        self.execucoes.append(cfg)
+        return self.resultado
 
 
 class Sistema:
@@ -32,6 +54,9 @@ class Sistema:
         self.entrar_responde = entrar_responde
         self.entradas: list[int] = []  # janelas em que o ENTRAR (falso) seria apertado
         self._proxima_janela = 100
+        self.observacoes: list[tuple[int, int]] = []  # (janela, espera_s) da observação (falsa) do login
+        self.resposta_login = "feito"
+        self.executor = ExecutorFalso()
 
     def popen(self, argumentos: list[str]) -> None:
         self.comandos.append(list(argumentos))
@@ -47,6 +72,14 @@ class Sistema:
     def apertar_entrar(self, hwnd: int) -> bool:
         self.entradas.append(hwnd)
         return self.entrar_responde
+
+    def observar(self, janela: int, espera_s: int, _cancelar) -> str:
+        self.observacoes.append((janela, espera_s))
+        return self.resposta_login
+
+    def automacao(self) -> Automacao:
+        # Threads rodam na hora (síncronas): o estado já vem pronto na resposta.
+        return Automacao(observar=self.observar, observar_disponivel=lambda: True, executor=self.executor, em_fundo=lambda f: f())
 
     def lancador(self) -> LancadorChrome:
         return LancadorChrome(
@@ -82,6 +115,7 @@ def novo_cliente(sistema: Sistema, pasta_front: Path, config_local: Path = FIXTU
         pasta_front=pasta_front,
         lancador=sistema.lancador(),
         executar_aviso=sistema.avisos.append,
+        automacao=sistema.automacao(),
     )
     return TestClient(app, base_url=BASE)
 

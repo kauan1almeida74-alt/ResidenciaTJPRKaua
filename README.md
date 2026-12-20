@@ -2,7 +2,9 @@
 
 Sistema local para a rotina de trabalho no gabinete: um painel em `http://127.0.0.1:8780` com atalhos, a rotina de abertura numa linha do tempo e avisos. Visual: Opção B, "Institucional claro".
 
-O botão "Iniciar rotina" abre a Intranet do TJPR no Chrome, aperta ENTRAR com o usuário e a senha que o Chrome já salvou (só na página de login do TJPR; se não der, pede o login) e, depois que você digita o código de uso único e confirma o login, abre os demais sistemas, cada um na janela da sua tela. O filtro do Projudi e a escolha da aba da planilha ficam na rotina completa com o Claude.
+O botão "Iniciar rotina" abre a Intranet do TJPR no Chrome e aperta ENTRAR com o usuário e a senha que o Chrome já salvou (só na página de login do TJPR; se não der, pede o login). Você digita o código de uso único; o painel percebe que o login terminou e abre os demais sistemas, cada um na janela da sua tela. No Projudi, ele entra no órgão julgador, abre o "Despacho Inicial", filtra pelo seu localizador e ordena por "Recebimento" com a seta para baixo. A escolha da aba da planilha fica na rotina completa com o Claude.
+
+O Projudi usa a extensão "Playwright MCP Bridge" no perfil do Chrome de `perfil_chrome`. Quando o Chrome abrir a página da extensão, clique em "Allow". Para não clicar toda vez, copie a chave que a extensão mostra para `chave_extensao` em `config/acessos.local.json` (quem tiver essa chave neste computador controla esse perfil do Chrome).
 
 ## Pilha
 

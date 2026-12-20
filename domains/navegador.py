@@ -1,13 +1,26 @@
 """Abertura real dos links da rotina no Chrome do usuário.
 
 Regras (CLAUDE.md, "Sistemas externos" e "LGPD"):
-- Só abre páginas: nunca digita, envia nem altera nada. A única exceção, aprovada pelo usuário em
-  2026-12-19, é apertar uma vez o botão ENTRAR do login do TJPR na janela que o grupo `login`
-  acabou de abrir (ver `domains/entrar.py` e `scripts/clicar-entrar.ps1`).
-- As URLs vêm só de `config/acessos.local.json`, pelo `id` da etapa; nunca do pedido. Só `https://`.
+- Só abre páginas: nunca digita, envia nem altera nada. Exceções aprovadas pelo usuário em 2026-12-19:
+  - apertar uma vez o botão ENTRAR do login do TJPR na janela que o grupo `login` acabou de abrir
+    (ver `domains/entrar.py` e `scripts/clicar-entrar.ps1`);
+  - observar essa mesma janela, só lendo o endereço, até a Intranet abrir logada
+    (`domains/login.py` e `scripts/esperar-login.ps1`; espera de `espera_login_minutos`, 1 a 30, padrão 5);
+  - no grupo `demais`, rodar no Projudi, numa aba nova, os passos de navegar, filtrar e ordenar de
+    `domains/projudi.py` (Playwright MCP com a extensão do Chrome). Nesse caso a aba do Projudi não é
+    aberta pelo chrome.exe; a automação começa depois de abertas as janelas (a principal por
+    último, para a aba cair nela). Se a automação falhar antes de conectar ao Chrome, o Projudi é
+    aberto pelo chrome.exe, como antes; depois de conectada, nunca (a aba pode já estar aberta).
+    Uma automação do Projudi por vez, com teto de `projudi.TETO_S` segundos (`projudi_teto_s`).
+  - um grupo `login` descarta a rotina anterior (observação e automação), mas só depois de pegar a
+    trava da abertura: pedido recusado com 409 não descarta nada. Um `demais` de rotina reiniciada
+    no meio do pedido não começa o Projudi.
+- As URLs vêm só de `config/acessos.local.json`, pelo `id` da etapa; nunca do pedido. Só `https://`
+  (e, para a automação, só o host exato do Projudi).
 - O Chrome é chamado com lista de argumentos (sem shell).
-- Nada de URL, usuário ou e-mail em log, resposta ou mensagem de erro.
-- Com `PAINEL_SEM_ABRIR=1`, nada é aberto: só se registra quantas janelas e abas seriam abertas.
+- Nada de URL, usuário, e-mail ou conteúdo de página em log, resposta ou mensagem de erro.
+- Com `PAINEL_SEM_ABRIR=1`, nada é aberto, observado nem automatizado: só se registra quantas
+  janelas e abas seriam abertas.
 """
 from __future__ import annotations
 
@@ -26,6 +39,8 @@ from urllib.parse import urlsplit
 
 from domains import entrar as entrar_tjpr
 from domains import janelas
+from domains import login as login_tjpr
+from domains import projudi
 from domains.etapas import item_publico
 
 log = logging.getLogger("painel.navegador")
@@ -84,6 +99,19 @@ class Plano:
     janelas: tuple[Janela, ...]
     abas: tuple[Aba, ...]  # na ordem da configuração
     entrar: bool = False  # apertar ENTRAR na janela aberta (só no grupo `login`)
+
+    def sem(self, ident: str) -> "Plano":
+        """O mesmo plano sem a aba `ident`; janela que fica vazia sai do plano."""
+        janelas_restantes = tuple(
+            Janela(j.tela, tuple(a for a in j.abas if a.id != ident)) for j in self.janelas
+        )
+        return Plano(self.perfil, tuple(j for j in janelas_restantes if j.abas), tuple(a for a in self.abas if a.id != ident), self.entrar)
+
+
+@dataclass(frozen=True)
+class Abertura:
+    entrar: bool = False  # o ENTRAR do login foi acionado
+    janela: int | None = None  # janela nova do login (só no grupo `login`), para observar
 
 
 def url_segura(url: Any) -> str | None:
@@ -204,6 +232,13 @@ class LancadorChrome:
 
     def abrir(self, plano: Plano, monitores: int) -> bool:
         """Abre as janelas do plano. Devolve True só se o ENTRAR do login foi acionado."""
+        return self.abrir_detalhado(plano, monitores).entrar
+
+    def abrir_detalhado(self, plano: Plano, monitores: int, ao_travar: Callable[[], None] | None = None) -> Abertura:
+        """Abre as janelas do plano e diz se o ENTRAR foi acionado e qual é a janela nova do login.
+
+        `ao_travar` roda só depois de pegar a trava (pedido recusado com 409 não chega a chamá-lo).
+        """
         chrome = self.localizar()
         if not chrome:
             raise ChromeNaoEncontrado("Chrome não encontrado neste computador.")
@@ -212,13 +247,19 @@ class LancadorChrome:
         if not self._trava.acquire(timeout=self.espera_trava_s):
             raise RotinaEmAndamento("Rotina já em andamento.")
         try:
+            if ao_travar is not None:
+                try:
+                    ao_travar()
+                except Exception:  # noqa: BLE001
+                    log.warning("Não foi possível descartar a rotina anterior.")
             return self._abrir_janelas(chrome, plano, monitores)
         finally:
             self._trava.release()
 
-    def _abrir_janelas(self, chrome: str, plano: Plano, monitores: int) -> bool:
+    def _abrir_janelas(self, chrome: str, plano: Plano, monitores: int) -> Abertura:
         area = self._segundo_monitor() if monitores == 2 else None
         acionado = False
+        janela_login: int | None = None
         # A secundária abre antes: assim a janela nova achada é ela, e a principal fica na frente.
         for janela in sorted(plano.janelas, key=lambda j: j.tela != "secundaria"):
             mover = area is not None and janela.tela == "secundaria"
@@ -233,9 +274,10 @@ class LancadorChrome:
             nova = self._achar_nova(chrome, antes)
             if mover:
                 self._mover(nova, area)
-            if plano.entrar and not acionado:
+            if plano.entrar and janela_login is None:
+                janela_login = nova
                 acionado = self._apertar(nova)
-        return acionado
+        return Abertura(acionado, janela_login)
 
     # Achar e mover janela e apertar ENTRAR são extras: erro do Win32 (ctypes) ou do UI Automation
     # nunca impede abrir as páginas. Os avisos de log não têm URL, título nem identificador de janela.
@@ -285,18 +327,89 @@ class LancadorChrome:
             return False
 
 
-def abrir(config_local: Path, grupo: str, monitores: int, lancador: LancadorChrome, simular: bool) -> dict[str, Any]:
-    """Abre o grupo pedido e devolve só id, nome e tela do que foi aberto, e se o ENTRAR foi acionado."""
-    plano = planejar(ler_config(config_local), grupo)
+def espera_login_s(config: Mapping[str, Any]) -> int:
+    return login_tjpr.espera_minutos(config.get("espera_login_minutos")) * 60
+
+
+TENTATIVAS_ABRIR_NORMAL = 5
+
+
+def _abrir_projudi_normal(lancador: LancadorChrome, plano: Plano, monitores: int) -> bool:
+    """Abre só a aba do Projudi pelo chrome.exe (quando a automação não conseguiu abrir a aba)."""
+    for _ in range(TENTATIVAS_ABRIR_NORMAL):
+        try:
+            lancador.abrir(plano, monitores)
+            return True
+        except RotinaEmAndamento:
+            continue  # outra abertura em andamento: tenta de novo (cada tentativa espera a trava)
+        except ErroAbertura:
+            break
+    log.warning("Não foi possível abrir o Projudi pelo Chrome.")
+    return False
+
+
+def abrir(
+    config_local: Path,
+    grupo: str,
+    monitores: int,
+    lancador: LancadorChrome,
+    simular: bool,
+    automacao: Any = None,
+) -> dict[str, Any]:
+    """Abre o grupo pedido e devolve só id, nome e tela do que foi aberto, se o ENTRAR foi acionado
+    e se a observação do login (`login`) ou a automação do Projudi (`demais`) começou."""
+    config = ler_config(config_local)
+    plano = planejar(config, grupo)
     total_abas = len(plano.abas)
-    acionado = False
-    if simular:
-        # Nada é aberto nem clicado.
-        log.warning("Simulação (PAINEL_SEM_ABRIR=1): %d janela(s) e %d aba(s) seriam abertas.", len(plano.janelas), total_abas)
+    resposta: dict[str, Any] = {"abertas": [aba.publica() for aba in plano.abas], "simulado": simular, "entrar": False}
+    # Rotina nova (login) zera as automações; o reinício só vale depois de pegar a trava da abertura.
+    reiniciar = automacao.reiniciar if automacao is not None and grupo == "login" else None
+    # `demais`: lembra a geração da rotina agora; se ela for reiniciada no meio, o Projudi não começa.
+    geracao = automacao.geracao_rotina() if automacao is not None and grupo == "demais" else None
+    if grupo == "login":
+        resposta.update(detecta_login=False, espera_s=espera_login_s(config))
     else:
-        acionado = lancador.abrir(plano, monitores) is True
+        resposta.update(projudi_automatico=False, projudi_teto_s=projudi.TETO_S)
+    if simular:
+        # Nada é aberto, clicado, observado nem automatizado (só o estado volta a "parado").
+        if reiniciar is not None:
+            reiniciar()
+        log.warning("Simulação (PAINEL_SEM_ABRIR=1): %d janela(s) e %d aba(s) seriam abertas.", len(plano.janelas), total_abas)
+        return resposta
+    if grupo == "login":
+        abertura = lancador.abrir_detalhado(plano, monitores, ao_travar=reiniciar)
+        resposta["entrar"] = abertura.entrar is True
+        if automacao is not None and abertura.janela is not None:
+            resposta["detecta_login"] = automacao.observar_login(abertura.janela, resposta["espera_s"]) is True
         log.info("Abertas %d janela(s) e %d aba(s).", len(plano.janelas), total_abas)
-    return {"abertas": [aba.publica() for aba in plano.abas], "simulado": simular, "entrar": acionado}
+        return resposta
+    cfg = _projudi_automatico(config, plano, automacao)
+    plano_chrome = plano.sem(projudi.ID_PROJUDI) if cfg is not None else plano
+    if plano_chrome.janelas:
+        # A secundária abre antes e a principal por último: a aba do Playwright cai na principal.
+        lancador.abrir(plano_chrome, monitores)
+    if cfg is not None:
+        aba = next(a for a in plano.abas if a.id == projudi.ID_PROJUDI)
+        plano_projudi = Plano(plano.perfil, (Janela(aba.tela, (aba,)),), (aba,))
+        situacao = automacao.iniciar_projudi(cfg, lambda: _abrir_projudi_normal(lancador, plano_projudi, monitores), geracao)
+        if situacao == "iniciada":
+            resposta["projudi_automatico"] = True
+        elif situacao == "ocupada":
+            # Outra automação começou no meio tempo: o Projudi abre pelo chrome.exe, como antes.
+            lancador.abrir(plano_projudi, monitores)
+        # "descartada": a rotina foi reiniciada durante este pedido; o Projudi não abre.
+    log.info("Abertas %d janela(s) e %d aba(s).", len(plano.janelas), total_abas)
+    return resposta
+
+
+def _projudi_automatico(config: Mapping[str, Any], plano: Plano, automacao: Any) -> projudi.ConfigProjudi | None:
+    """Configuração da automação do Projudi, se ela puder rodar agora; senão None (abre como antes)."""
+    if automacao is None or not any(a.id == projudi.ID_PROJUDI for a in plano.abas):
+        return None
+    cfg = projudi.config_projudi(dict(config), plano.perfil)
+    if cfg is None or not automacao.projudi_livre() or not automacao.projudi_disponivel():
+        return None
+    return cfg
 
 
 def simulacao_ligada() -> bool:

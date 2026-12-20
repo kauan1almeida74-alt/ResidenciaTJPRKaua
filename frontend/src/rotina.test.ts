@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ESPERA_LOGIN_S, ID_ETAPA_LOGIN, MAX_AVISOS, PEDIDO_LOGIN_SEM_ENTRAR, concluidas, formatarTempo, painelInicial, reduzir, type EtapaRotina, type Painel } from "./rotina";
+import { ESPERA_LOGIN_S, ID_ETAPA_LOGIN, MAX_AVISOS, PEDIDO_LOGIN_SEM_ENTRAR, concluidas, formatarTempo, NOTA_PROJUDI_ANDAMENTO, NOTA_PROJUDI_CONCLUIDO, TETO_PROJUDI_S, painelInicial, reduzir, type EtapaRotina, type Painel } from "./rotina";
 
 const ETAPAS: EtapaRotina[] = [
   { id: "tjpr-login", nome: "Login fictício", esperaLogin: true, pedidoLogin: "Digite o código" },
@@ -142,7 +142,7 @@ describe("rotina real: redutor", () => {
     });
     expect(p.estados).toEqual(["concluida", "concluida", "concluida", "concluida", "falhou"]);
     expect(p.notas[1]).toBe("Aberta na tela principal · Faça o login se pedir.");
-    expect(p.notas[2]).toBe("Aberta na tela secundária · Filtro do localizador e ordem por Recebimento: peça a rotina completa ao Claude.");
+    expect(p.notas[2]).toBe("Aberta na tela secundária · Filtro não automático desta vez: confira o Projudi.");
     expect(p.notas[3]).toBe("Aberta na tela secundária · Escolha a aba do mês mais recente.");
     expect(p.notas[4]).toBe("Não foi aberta");
     expect(p.fase).toBe("terminada");
@@ -225,5 +225,117 @@ describe("rotina real: redutor", () => {
     expect(formatarTempo(300)).toBe("5:00");
     expect(formatarTempo(61)).toBe("1:01");
     expect(formatarTempo(-3)).toBe("0:00");
+  });
+});
+
+describe("login percebido pelo servidor", () => {
+  const pedido = (esperaS?: number) => {
+    const p = reduzir(painelInicial(ETAPAS), { tipo: "iniciar", hora: H });
+    return reduzir(p, { tipo: "loginPedido", hora: H, agora: T0, entrar: true, detectaLogin: true, esperaS });
+  };
+
+  it("pede só o código e apresenta o botão como reserva", () => {
+    const p = pedido();
+    expect(p.avisos[0].texto).toContain("Só digite o código de uso único");
+    expect(p.avisos[0].texto).toContain("só se ele não perceber");
+    expect(p.avisos[0].texto).toContain("Se o login não for feito em 5 min");
+  });
+
+  it("usa a espera do servidor na contagem e nos textos; inválida vale 300", () => {
+    const p = pedido(600);
+    expect(p.limite).toBe(T0 + 600_000);
+    expect(p.notas[0]).toBe("Digite o código · 10:00 restantes");
+    expect(p.avisos[0].texto).toContain("em 10 min, a rotina para");
+    const fim = reduzir(p, { tipo: "tique", hora: H, agora: T0 + 600_000 });
+    expect(fim.notas[0]).toBe("Login não feito em 10 min");
+    expect(fim.tempoEsgotado).toBe(true);
+    expect(pedido(0).segundos).toBe(ESPERA_LOGIN_S);
+    expect(pedido(2.5).segundos).toBe(ESPERA_LOGIN_S);
+  });
+
+  it("loginEsgotado trata como tempo esgotado, só enquanto espera", () => {
+    const p = reduzir(pedido(), { tipo: "loginEsgotado", hora: H });
+    expect(p.tempoEsgotado).toBe(true);
+    expect(p.notas[0]).toBe("Login não feito em 5 min");
+    expect(reduzir(p, { tipo: "loginEsgotado", hora: H })).toBe(p);
+    const c = confirmado();
+    expect(reduzir(c, { tipo: "loginEsgotado", hora: H })).toBe(c);
+  });
+
+  it("semDeteccao volta a pedir o clique, uma vez", () => {
+    const p = reduzir(pedido(), { tipo: "semDeteccao", hora: H });
+    expect(p.detectaLogin).toBe(false);
+    expect(p.estados[0]).toBe("login");
+    expect(p.avisos[0].texto).toContain('clique em "Já fiz o login"');
+    expect(reduzir(p, { tipo: "semDeteccao", hora: H })).toBe(p);
+  });
+});
+
+describe("Projudi automático", () => {
+  const abrir = (ids = ["sharepoint", "projudi", "planilha-gabinete", "outra"]) =>
+    reduzir(confirmado(), {
+      tipo: "abertas",
+      hora: H,
+      agora: T0,
+      monitores: 2,
+      projudiAutomatico: true,
+      abertas: ids.map((id) => ({ id, nome: "x", tela: "principal" as const })),
+    });
+
+  it("deixa só o Projudi em andamento, mesmo fora das abertas", () => {
+    const p = abrir(["sharepoint", "planilha-gabinete", "outra"]);
+    expect(p.estados).toEqual(["concluida", "concluida", "andamento", "concluida", "concluida"]);
+    expect(p.notas[2]).toBe(NOTA_PROJUDI_ANDAMENTO);
+    expect(p.fase).toBe("rodando");
+    expect(p.limiteProjudi).toBe(T0 + TETO_PROJUDI_S * 1000);
+  });
+
+  it("concluída termina a rotina", () => {
+    const p = reduzir(abrir(), { tipo: "projudi", hora: H, resultado: "concluida" });
+    expect(p.estados[2]).toBe("concluida");
+    expect(p.notas[2]).toBe(NOTA_PROJUDI_CONCLUIDO);
+    expect(p.fase).toBe("terminada");
+    expect(p.avisos[0].texto).toContain("Rotina concluída");
+    expect(reduzir(p, { tipo: "projudi", hora: H, resultado: "falhou" })).toBe(p);
+  });
+
+  it("falhou usa a mensagem do servidor na nota e no aviso, e conta as não abertas", () => {
+    const p = reduzir(abrir(["projudi"]), { tipo: "projudi", hora: H, resultado: "falhou", mensagem: "Falha fictícia" });
+    expect(p.estados[2]).toBe("falhou");
+    expect(p.notas[2]).toBe("Falha fictícia");
+    expect(p.avisos[1]).toMatchObject({ tipo: "erro", texto: "Sistema fictício: Falha fictícia" });
+    expect(p.avisos[0].texto).toContain("3 etapa(s) não foram abertas");
+    expect(p.fase).toBe("terminada");
+  });
+
+  it("o teto do servidor muda o limite e o texto", () => {
+    const p = reduzir(confirmado(), { tipo: "abertas", hora: H, agora: T0, monitores: 1, projudiAutomatico: true, tetoProjudiS: 630, abertas: [] });
+    expect(p.limiteProjudi).toBe(T0 + 630_000);
+    expect(reduzir(p, { tipo: "tique", hora: H, agora: T0 + 629_000 })).toBe(p);
+    expect(reduzir(p, { tipo: "tique", hora: H, agora: T0 + 630_000 }).notas[2]).toBe("Sem resposta do Projudi em 10 min 30 s. Confira no Chrome.");
+  });
+
+  it("falha do Projudi fora das abertas não diz que ele não foi aberto", () => {
+    const mensagem = "Filtro fictício falhou; o Projudi foi aberto pelo Chrome.";
+    const p = reduzir(abrir(["sharepoint", "planilha-gabinete", "outra"]), { tipo: "projudi", hora: H, resultado: "falhou", mensagem });
+    expect(p.notas[2]).toBe(mensagem);
+    expect(p.avisos[0].texto).toBe(`Sistema fictício: ${mensagem}`);
+    expect(p.fase).toBe("terminada");
+  });
+
+  it("sem resposta em 8 min vale falha", () => {
+    const antes = abrir();
+    expect(reduzir(antes, { tipo: "tique", hora: H, agora: T0 + TETO_PROJUDI_S * 1000 - 1 })).toBe(antes);
+    const p = reduzir(antes, { tipo: "tique", hora: H, agora: T0 + TETO_PROJUDI_S * 1000 });
+    expect(p.notas[2]).toBe("Sem resposta do Projudi em 8 min. Confira no Chrome.");
+    expect(p.fase).toBe("terminada");
+  });
+
+  it("cancelar avisa que a automação pode continuar e ignora a resposta tardia", () => {
+    const p = reduzir(abrir(), { tipo: "cancelar", hora: H });
+    expect(p.avisos[0].texto).toContain("a automação já iniciada no Chrome pode continuar");
+    expect(p.estados[2]).toBe("falhou");
+    expect(p.estados[1]).toBe("concluida");
+    expect(reduzir(p, { tipo: "projudi", hora: H, resultado: "concluida" })).toBe(p);
   });
 });

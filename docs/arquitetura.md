@@ -13,7 +13,12 @@
 | `domains/janelas.py` | Win32 por `ctypes`: acha o segundo monitor e a janela nova do Chrome e a leva para lá. É quem posiciona as janelas do painel. |
 | `domains/entrar.py` | Aperta uma vez o ENTRAR do login do TJPR (aprovado em 2026-12-19) pela `scripts/clicar-entrar.ps1` (UI Automation do Windows), com tempo limite, e traduz a palavra que o script devolve. |
 | `domains/avisos.py` | Aviso do Windows (`scripts/avisar.ps1`) com título e mensagens fixos, por motivo permitido. |
-| `routers/` | Rotas `/api/saude`, `/api/etapas`, `/api/sessao`, `/api/rotina/abrir` e `/api/avisar`. |
+| `domains/login.py` e `scripts/esperar-login.ps1` | Observam a janela do login até ela ficar logada (UI Automation, só leitura). |
+| `domains/mcp.py` | Cliente JSON-RPC por stdio do Playwright MCP, com lista fechada de ferramentas (abrir aba, ler, clicar, escolher opção, esperar). |
+| `domains/snapshot.py` | Lê a resposta do `browser_snapshot` (árvore, refs, links, iframes). |
+| `domains/projudi.py` | Passos do Projudi: órgão julgador, "Despacho Inicial", filtro do localizador e ordem por "Recebimento". |
+| `domains/automacao.py` | Estado e threads da observação do login e da automação do Projudi. |
+| `routers/` | Rotas `/api/saude`, `/api/etapas`, `/api/sessao`, `/api/rotina/abrir`, `/api/rotina/estado` e `/api/avisar`. |
 | `iniciar-painel.cmd` e `scripts/iniciar_painel.py` | Sobem o painel: param se a porta 8780 já estiver em uso, recompilam o front-end quando algum fonte é mais novo que `frontend/dist/index.html` e só abrem o navegador depois que `/api/saude` responde. |
 | `tests/` | Testes pytest com `tests/fixtures/acessos.ficticio.json` (dados fictícios). |
 | `.github/workflows/` | CI no GitHub (`testes.yml`): pytest, vitest e compilação do front-end em cada PR para a `main`, em Windows. |
@@ -26,7 +31,8 @@
 | `GET /api/saude` | `{"ok": true}` |
 | `GET /api/etapas` | `{"monitores": 1 ou 2, "etapas": [...], "atalhos": [...], "titulo"?: "...", "aviso"?: "..."}`. Cada item tem só `id`, `nome` e `tela`. Sem a configuração local, as listas vêm vazias e `aviso` explica. |
 | `GET /api/sessao` | `{"chave": "..."}`. Chave de sessão gerada com `secrets.token_urlsafe(32)` quando o servidor sobe; vale até ele parar. O front-end guarda só na memória e a manda no cabeçalho `X-Painel-Chave`. |
-| `POST /api/rotina/abrir` | Corpo `{"grupo": "login" ou "demais", "monitores": 1 ou 2}`. `login` abre só a etapa `tjpr-login` numa janela nova. `demais` abre as outras etapas, na ordem da configuração: as de tela `principal` numa janela, as de tela `secundaria` noutra. Resposta `{"abertas": [{"id", "nome", "tela"}], "simulado": bool, "entrar": bool}`; `entrar` é `true` só quando o painel apertou ENTRAR no login do TJPR. |
+| `POST /api/rotina/abrir` | Corpo `{"grupo": "login" ou "demais", "monitores": 1 ou 2}`. `login` abre só a etapa `tjpr-login` numa janela nova. `demais` abre as outras etapas, na ordem da configuração: as de tela `principal` numa janela, as de tela `secundaria` noutra. Resposta `{"abertas": [{"id", "nome", "tela"}], "simulado": bool, "entrar": bool}` (`entrar` é `true` só quando o painel apertou ENTRAR); `login` traz ainda `detecta_login` e `espera_s`, e `demais`, `projudi_automatico` e `projudi_teto_s` (prazo total da automação, 420 s). |
+| `GET /api/rotina/estado` | `{"login": "parado", "esperando", "feito", "tempo" ou "indisponivel", "projudi": "parado", "andamento", "concluida" ou "falhou", "projudi_mensagem": texto fixo ou ""}`. Só leitura. |
 | `POST /api/avisar` | Corpo `{"motivo": "login-tjpr-tempo"}`. Mostra o aviso do Windows com texto fixo do motivo. Resposta `{"ok": true, "simulado": bool}`. |
 
 Erros dos POST vêm como `{"erro": "mensagem curta"}`: 403 (chave de sessão, Origin ou `Sec-Fetch-Site` inválidos), 415 (Content-Type que não é `application/json`), 413 (corpo maior que 4 KB: o `content-length` é conferido antes de ler, e o tamanho real é conferido durante a leitura), 400 (corpo que não é JSON, grupo, monitores ou motivo inválidos), 409 (configuração local não encontrada, inválida ou sem a etapa com link `https://`, cada caso com a sua mensagem; ou `{"erro": "Rotina já em andamento."}` quando outra abertura ainda não terminou em 2 s), 500 (Chrome não encontrado ou não abriu).
@@ -43,6 +49,22 @@ Erros dos POST vêm como `{"erro": "mensagem curta"}`: 403 (chave de sessão, Or
 - `PAINEL_SEM_ABRIR=1`: não abre o Chrome, não aperta ENTRAR nem roda o PowerShell; responde `"simulado": true` e registra só quantas janelas e abas seriam abertas. Os testes ligam isso sempre e usam um Chrome falso.
 - O log nunca tem URL, usuário nem e-mail: só contagens.
 
+### Login detectado
+
+- Começa no grupo `login`, só se o painel achou a janela nova. `scripts/esperar-login.ps1` recebe o identificador dela, confere que é do `chrome.exe` e lê só o endereço do documento principal. "Logado" é `https` no host exato `www.tjpr.jus.br`, porta padrão, sem usuário na URL, caminho começando com `/group/` (a área logada), estável por cerca de 3 s. Devolve `logado`, `tempo`, `janela` ou `erro`.
+- A espera é `espera_login_minutos` (1 a 30, padrão 5). Uma rotina nova descarta a observação anterior.
+- O painel consulta `/api/rotina/estado` a cada 2 s. "Já fiz o login" continua como reserva (por exemplo, se a janela for fechada).
+
+### Projudi
+
+- Roda depois de abertas as demais etapas, numa thread, uma por vez. A aba do Projudi é aberta pela automação, não pelo `chrome.exe`, quando a etapa tem `orgao_julgador` e `localizador` e o Node foi encontrado; senão abre como as outras. A conexão é conferida antes de pedir a aba: se falhar, o painel abre o Projudi pelo `chrome.exe`; depois de conectado, erro na aba nova não abre outra. Uma rotina nova encerra o processo da anterior. A automação inteira, com o "Allow", tem no máximo 420 s.
+- Comando: `node npx-cli.js --offline -y @playwright/mcp@0.0.88 --extension ... --snapshot-mode none --console-level error --output-dir <pasta temporária apagada no fim>`. Nenhum pacote do projeto foi acrescentado e nada é baixado em uso: o `@playwright/mcp` precisa já estar no cache do npx.
+- A extensão "Playwright MCP Bridge" pede "Allow" a cada conexão. `chave_extensao` (config local, opcional) dispensa o clique; vai só no ambiente do subprocesso.
+- Ferramentas aceitas: `browser_tabs` (só aba nova), `browser_snapshot`, `browser_click`, `browser_select_option` e `browser_wait_for`. Nada de digitar, tecla, `evaluate`, `run_code` ou upload.
+- Cada passo confere o host `projudi.tjpr.jus.br`, age só num elemento sem ambiguidade e, na falha, para com mensagem fixa, deixando a aba onde está. A ordem decrescente é confirmada pelo link "Recebimento", que propõe a próxima ordem (`'ASC'`).
+- O snapshot tem número de processo e nome de parte: fica só em memória, nunca em log, resposta ou arquivo do projeto.
+- Os passos foram testados contra um Projudi falso (`tests/fixtures/projudi_falso.py`); o DOM do site real é uma suposição até o primeiro uso.
+
 ## Segurança
 
 - Escuta só em `127.0.0.1`. Host aceito: `127.0.0.1:8780` e `localhost:8780` (proteção contra DNS rebinding).
@@ -57,4 +79,4 @@ Erros dos POST vêm como `{"erro": "mensagem curta"}`: 403 (chave de sessão, Or
 
 ## Rotina no painel
 
-`frontend/src/rotina.ts` é um redutor puro (eventos `configurar`, `iniciar`, `loginPedido`, `tique`, `loginConfirmado`, `abertas`, `falhou`, `cancelar` e `avisar`); as chamadas HTTP ficam em `api.ts`. "Iniciar rotina" chama `/api/rotina/abrir` com `login` (abre a Intranet do TJPR e tenta apertar ENTRAR; o evento `loginPedido` leva `entrar` para a tela pedir só o código ou o login completo) e espera até 5 min pelo clique em "Já fiz o login". A espera de 5 min é fixa no painel: ele não lê `espera_login_minutos` (essa chave só é usada pela rotina completa com o Claude, na skill `rotina-abertura-gabinete`). Depois chama `demais`, que abre as outras etapas, cada uma na janela da sua tela. Sem o clique, a etapa falha com "Login não feito em 5 min" e o painel chama `/api/avisar`. O painel só abre as páginas (fora o ENTRAR do login do TJPR): o filtro do Projudi e a escolha da aba da planilha continuam na rotina completa com o Claude (skill `rotina-abertura-gabinete`).
+`frontend/src/rotina.ts` é um redutor puro (eventos `configurar`, `iniciar`, `loginPedido`, `tique`, `loginConfirmado`, `abertas`, `falhou`, `cancelar` e `avisar`); as chamadas HTTP ficam em `api.ts`. "Iniciar rotina" chama `/api/rotina/abrir` com `login` (abre a Intranet do TJPR e tenta apertar ENTRAR; o evento `loginPedido` leva `entrar` para a tela pedir só o código ou o login completo) e espera `espera_s` pelo login, percebido pelo back-end ou confirmado no botão. Depois chama `demais`, que abre as outras etapas, cada uma na janela da sua tela; a etapa do Projudi fica "Em andamento" até o estado virar `concluida` ou `falhou` (teto no painel). Sem o login, a etapa falha e o painel chama `/api/avisar`. A escolha da aba da planilha continua na rotina completa com o Claude (skill `rotina-abertura-gabinete`).

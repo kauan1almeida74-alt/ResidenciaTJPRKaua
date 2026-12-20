@@ -1,11 +1,39 @@
 import { describe, expect, it, vi } from "vitest";
-import { ErroPainel, MSG_SEM_SERVIDOR, abrirRotina, comChave, avisarUsuario, obterChave } from "./api";
+import { ErroPainel, MSG_SEM_SERVIDOR, abrirRotina, comChave, avisarUsuario, estadoRotina, obterChave } from "./api";
 
 function json(corpo: unknown, status = 200): Response {
   return new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } });
 }
 
+// Valores quando os campos faltam na resposta.
+const PADRAO = { detectaLogin: false, esperaS: 300, projudiAutomatico: false, tetoProjudiS: 480 };
+
 describe("api da rotina", () => {
+  it("abrirRotina lê detecta_login, espera_s e projudi_automatico", async () => {
+    const r = await abrirRotina("login", 1, "t", async () => json({ detecta_login: true, espera_s: 420, projudi_automatico: true }));
+    expect(r).toMatchObject({ detectaLogin: true, esperaS: 420, projudiAutomatico: true });
+  });
+
+  it("abrirRotina usa 300 s se espera_s não for inteiro maior que zero", async () => {
+    for (const espera_s of [0, -5, 1.5, "600", null]) {
+      expect((await abrirRotina("login", 1, "t", async () => json({ espera_s }))).esperaS).toBe(300);
+    }
+  });
+
+  it("abrirRotina soma 30 s ao projudi_teto_s; ausente ou inválido vale 480 s", async () => {
+    const teto = async (projudi_teto_s: unknown) => (await abrirRotina("demais", 1, "t", async () => json({ projudi_teto_s }))).tetoProjudiS;
+    expect(await teto(600)).toBe(630);
+    for (const invalido of [undefined, null, 0, -1, "600"]) expect(await teto(invalido)).toBe(480);
+  });
+
+  it("estadoRotina lê o estado e trata valor desconhecido como parado", async () => {
+    const buscar = vi.fn(async (_u: string, _i?: RequestInit) => json({ login: "feito", projudi: "falhou", projudi_mensagem: "Falha fictícia" }));
+    expect(await estadoRotina(buscar)).toEqual({ login: "feito", projudi: "falhou", projudiMensagem: "Falha fictícia" });
+    expect(buscar.mock.calls[0][0]).toBe("/api/rotina/estado");
+    expect(await estadoRotina(async () => json({ login: "outro" }))).toEqual({ login: "parado", projudi: "parado", projudiMensagem: "" });
+    await expect(estadoRotina(async () => json({}, 500))).rejects.toThrow(MSG_SEM_SERVIDOR);
+  });
+
   it("obterChave lê a chave da sessão", async () => {
     const buscar = vi.fn(async () => json({ chave: "chave-ficticia" }));
     expect(await obterChave(buscar)).toBe("chave-ficticia");
@@ -27,12 +55,12 @@ describe("api da rotina", () => {
     expect(init?.method).toBe("POST");
     expect(init?.headers).toEqual({ "Content-Type": "application/json", "X-Painel-Chave": "chave-ficticia" });
     expect(JSON.parse(init?.body as string)).toEqual({ grupo: "demais", monitores: 2 });
-    expect(r).toEqual({ abertas: [{ id: "a", nome: "Etapa fictícia", tela: "secundaria" }], simulado: true, entrar: false });
+    expect(r).toEqual({ abertas: [{ id: "a", nome: "Etapa fictícia", tela: "secundaria" }], simulado: true, entrar: false, ...PADRAO });
   });
 
   it("abrirRotina sem 'simulado' verdadeiro devolve false", async () => {
     const r = await abrirRotina("login", 1, "t", async () => json({ abertas: [] }));
-    expect(r).toEqual({ abertas: [], simulado: false, entrar: false });
+    expect(r).toEqual({ abertas: [], simulado: false, entrar: false, ...PADRAO });
   });
 
   it("abrirRotina só considera ENTRAR apertado com 'entrar' verdadeiro", async () => {
