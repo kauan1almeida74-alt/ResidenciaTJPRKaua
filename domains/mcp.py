@@ -57,6 +57,20 @@ class ErroMcp(Exception):
 class ErroFerramenta(ErroMcp):
     """A ferramenta respondeu com erro (ex.: elemento não encontrado)."""
 
+    def __init__(self, mensagem: str = "", codigo: str = "") -> None:
+        super().__init__(mensagem)
+        self.codigo = codigo
+
+
+def _classificar_erro(textos: list[Any]) -> str:
+    """Classifica o texto de erro em um código fixo seguro (LGPD: nunca devolve o texto)."""
+    junto = "\n".join(t for t in textos if isinstance(t, str)).lower()
+    if "target page, context or browser has been closed" in junto:
+        return "alvo_fechado"
+    if "client disconnected" in junto:
+        return "desconectado"
+    return ""
+
 
 class ProcessoSaiu(ErroMcp):
     """O processo do MCP terminou (com `--offline`, o pacote fora do cache faz o npx sair na hora)."""
@@ -197,7 +211,7 @@ class ClienteMcp:
             raise ErroMcp("resposta inválida do Playwright MCP")
         textos = [c.get("text", "") for c in resultado.get("content") or [] if isinstance(c, dict) and c.get("type") == "text"]
         if resultado.get("isError"):
-            raise ErroFerramenta("a ferramenta respondeu com erro")
+            raise ErroFerramenta("a ferramenta respondeu com erro", codigo=_classificar_erro(textos))
         return "\n".join(t for t in textos if isinstance(t, str))
 
     def fechar(self, espera_s: float = 10.0) -> None:

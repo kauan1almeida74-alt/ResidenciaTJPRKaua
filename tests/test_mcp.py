@@ -148,6 +148,27 @@ def test_erro_da_ferramenta():
     with pytest.raises(ErroFerramenta) as erro:
         _cliente(processo).ferramenta("browser_click", {"target": "e9"}, 2)
     assert "Ref" not in str(erro.value)  # mensagem fixa, sem texto da resposta
+    assert erro.value.codigo == ""
+    assert ErroFerramenta("só mensagem").codigo == ""  # compatibilidade retroativa
+
+
+@pytest.mark.parametrize(
+    "texto, esperado",
+    [
+        ("Error: browserBackend.callTool: Target page, context or browser has been closed https://projudi.tjpr.jus.br/sigilo", "alvo_fechado"),
+        ("TARGET PAGE, CONTEXT OR BROWSER HAS BEEN CLOSED", "alvo_fechado"),
+        ("Error: Client disconnected (https://exemplo.test/param=abc)", "desconectado"),
+        ("CLIENT DISCONNECTED", "desconectado"),
+        ("Outro erro com https://projudi.tjpr.jus.br/processo/123", ""),
+    ],
+)
+def test_erro_da_ferramenta_classifica_codigo_sem_vazar_texto(texto, esperado):
+    processo = ProcessoFalso({"browser_tabs": {"content": [{"type": "text", "text": texto}], "isError": True}})
+    with pytest.raises(ErroFerramenta) as erro:
+        _cliente(processo).ferramenta("browser_tabs", {"action": "list"}, 2)
+    assert erro.value.codigo == esperado
+    assert str(erro.value) == "a ferramenta respondeu com erro"
+    assert "http" not in str(erro.value) and "Target" not in str(erro.value) and "disconnected" not in str(erro.value).lower()
 
 
 def test_erro_de_protocolo_e_saida_do_processo():
