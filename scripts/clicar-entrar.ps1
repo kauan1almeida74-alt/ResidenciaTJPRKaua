@@ -2,7 +2,7 @@
 # Aprovado pelo usuario em 2026-12-19 (CLAUDE.md, "Sistemas externos"). Chamado por domains/entrar.py.
 #
 # Regras:
-# - So a janela indicada (-Janela), e ela tem de ser do chrome.exe.
+# - So a janela indicada (-Janela), e ela tem de ser do navegador esperado (chrome.exe ou msedge.exe).
 # - So clica se a pagina for https no host exato sso.tjpr.jus.br (porta padrao, sem usuario na URL),
 #   com um unico campo de senha ja preenchido pelo Chrome e um unico botao "ENTRAR", tudo no
 #   documento principal (nada dentro de iframe). Na duvida, nao clica.
@@ -16,7 +16,8 @@
 #   clicado, ja-logado, outra-pagina, campo-vazio, sem-botao, tempo, janela ou erro.
 param(
   [Parameter(Mandatory = $true)][long]$Janela,
-  [ValidateRange(1, 15)][int]$EsperaSegundos = 12
+  [ValidateRange(1, 15)][int]$EsperaSegundos = 12,
+  [string]$Navegador = "chrome"
 )
 $ErrorActionPreference = 'Stop'
 
@@ -45,10 +46,13 @@ try {
     (New-Object System.Windows.Automation.PropertyCondition($AE::IsPasswordProperty, $true))
   )
 
+  if ($Navegador -ceq "edge") { $exeEsperado = "msedge.exe" }
+  elseif ($Navegador -ceq "chrome") { $exeEsperado = "chrome.exe" }
+  else { 'janela'; exit 0 }
   $raiz = $AE::FromHandle([IntPtr]$Janela)
   if ($raiz.Current.ClassName -cne 'Chrome_WidgetWin_1') { 'janela'; exit 0 }
   $processo = Get-Process -Id $raiz.Current.ProcessId
-  if (-not $processo.Path -or [IO.Path]::GetFileName($processo.Path) -ne 'chrome.exe') { 'janela'; exit 0 }
+  if (-not $processo.Path -or [IO.Path]::GetFileName($processo.Path) -ne $exeEsperado) { 'janela'; exit 0 }
   Add-Type -AssemblyName WindowsBase
   Add-Type -Namespace Painel -Name Mouse -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDPIAware();

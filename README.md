@@ -4,7 +4,9 @@ Sistema local para a rotina de trabalho no gabinete: um painel em `http://127.0.
 
 O botão "Iniciar rotina" abre a Intranet do TJPR no Chrome e aperta ENTRAR com o usuário e a senha que o Chrome já salvou (só na página de login do TJPR; se não der, pede o login). Você digita o código de uso único; o painel percebe que o login terminou e abre os demais sistemas, cada um na janela da sua tela. No Projudi, ele entra no órgão julgador, abre o "Despacho Inicial", filtra pelo seu localizador e ordena por "Recebimento" com a seta para baixo. A escolha da aba da planilha fica na rotina completa com o Claude.
 
-O Projudi usa a extensão "Playwright MCP Bridge" no perfil do Chrome de `perfil_chrome`. Quando o Chrome abrir a página da extensão, clique em "Allow". Para não clicar toda vez, copie a chave que a extensão mostra para `chave_extensao` em `config/acessos.local.json` (quem tiver essa chave neste computador controla esse perfil do Chrome).
+O Projudi usa a extensão "Playwright MCP Bridge" no perfil do navegador de `perfil_chrome` (padrão: Google Chrome; para usar Microsoft Edge, defina `"navegador": "edge"` em `config/acessos.local.json`). Quando o navegador abrir a página da extensão, clique em "Allow". Para não clicar toda vez, copie a chave que a extensão mostra para `chave_extensao` em `config/acessos.local.json` (quem tiver essa chave neste computador controla esse perfil do navegador).
+
+Para usar Microsoft Edge: ative a permissão de extensões de outras lojas no Edge e instale a **Playwright MCP Bridge** (`mmlmfjhmonkocbjadbfplnigmagldckm`) pela Chrome Web Store no perfil indicado em `perfil_chrome`. A extensão `Claude no Chrome` pode não estar disponível no Edge, mas o fluxo do painel e a automação do Projudi funcionam apenas com a Playwright MCP Bridge.
 
 ## Pilha
 

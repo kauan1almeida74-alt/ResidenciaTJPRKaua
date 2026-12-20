@@ -2,7 +2,7 @@
 # Chamado por domains/login.py (aprovado pelo usuario em 2026-12-19).
 #
 # Regras:
-# - So a janela indicada (-Janela), e ela tem de ser do chrome.exe.
+# - So a janela indicada (-Janela), e ela tem de ser do navegador esperado (chrome.exe ou msedge.exe).
 # - Nenhum clique, nenhuma tecla, nenhuma leitura de campo: so o endereco do documento principal
 #   da janela, conferido aqui dentro e descartado na hora.
 # - "Logado" = documento principal em https, host exato www.tjpr.jus.br, porta padrao, sem usuario
@@ -12,7 +12,8 @@
 #   logado, erro-portal, tempo, janela (janela invalida ou fechada) ou erro.
 param(
   [Parameter(Mandatory = $true)][long]$Janela,
-  [ValidateRange(1, 1800)][int]$EsperaSegundos = 300
+  [ValidateRange(1, 1800)][int]$EsperaSegundos = 300,
+  [string]$Navegador = "chrome"
 )
 $ErrorActionPreference = 'Stop'
 
@@ -40,11 +41,14 @@ try {
 }
 
 try {
+  if ($Navegador -ceq "edge") { $exeEsperado = "msedge.exe" }
+  elseif ($Navegador -ceq "chrome") { $exeEsperado = "chrome.exe" }
+  else { 'janela'; exit 0 }
   $raiz = $AE::FromHandle([IntPtr]$Janela)
   if ($raiz.Current.ClassName -cne 'Chrome_WidgetWin_1') { 'janela'; exit 0 }
   $pid0 = $raiz.Current.ProcessId
   $processo = Get-Process -Id $pid0
-  if (-not $processo.Path -or [IO.Path]::GetFileName($processo.Path) -ne 'chrome.exe') { 'janela'; exit 0 }
+  if (-not $processo.Path -or [IO.Path]::GetFileName($processo.Path) -ne $exeEsperado) { 'janela'; exit 0 }
 } catch {
   'janela'; exit 0
 }

@@ -124,12 +124,24 @@ def localizar_node(ambiente: Mapping[str, str] | None = None) -> tuple[str, str]
     return None
 
 
-def argumentos_mcp(node: str, npx: str, perfil: str, pasta_saida: str, navegador_de_teste: bool = False) -> list[str]:
-    """Linha de comando do MCP. `navegador_de_teste` (só nos testes): Chrome headless e isolado, sem extensão."""
+def _navegador_mcp(navegador: str) -> str:
+    return "msedge" if isinstance(navegador, str) and navegador.strip().lower() == "edge" else "chrome"
+
+
+def argumentos_mcp(
+    node: str,
+    npx: str,
+    perfil: str,
+    pasta_saida: str,
+    navegador_de_teste: bool = False,
+    navegador: str = "chrome",
+) -> list[str]:
+    """Linha de comando do MCP. `navegador_de_teste` (só nos testes): headless e isolado, sem extensão."""
+    browser = _navegador_mcp(navegador)
     if navegador_de_teste:
-        modo = ["--headless", "--isolated", "--browser", "chrome"]
+        modo = ["--headless", "--isolated", "--browser", browser]
     else:
-        modo = ["--extension", "--browser", "chrome", "--profile-dir-name", perfil,
+        modo = ["--extension", "--browser", browser, "--profile-dir-name", perfil,
                 "--session-name", "Gabinete", "--session-color", "blue", "--cdp-timeout", str(CDP_TIMEOUT_S * 1000)]
     return [
         node, npx, "--offline", "-y", PACOTE, *modo,

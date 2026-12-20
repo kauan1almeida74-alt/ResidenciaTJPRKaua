@@ -299,6 +299,15 @@ def test_argumentos_do_navegador_de_teste_nao_usam_a_extensao():
     args = argumentos_mcp("node", "npx", "Default", "saida", navegador_de_teste=True)
     assert "--extension" not in args and "--profile-dir-name" not in args
     assert {"--headless", "--isolated"} <= set(args)
+    assert args[args.index("--browser") + 1] == "chrome"
+
+
+@pytest.mark.parametrize("navegador, esperado", [("chrome", "chrome"), ("edge", "msedge"), ("EDGE", "msedge"), ("outro", "chrome")])
+def test_argumentos_mcp_seleciona_browser_chrome_ou_msedge(navegador, esperado):
+    args_real = argumentos_mcp("node", "npx", "Default", "saida", navegador=navegador)
+    args_teste = argumentos_mcp("node", "npx", "Default", "saida", navegador_de_teste=True, navegador=navegador)
+    assert args_real[args_real.index("--browser") + 1] == esperado
+    assert args_teste[args_teste.index("--browser") + 1] == esperado
 
 
 def test_ambiente_sem_variaveis_herdadas_e_chave_so_se_valida():

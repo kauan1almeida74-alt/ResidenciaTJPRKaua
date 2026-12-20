@@ -58,7 +58,14 @@ def test_argumentos_sao_lista_sem_shell_e_so_janela_e_espera():
     assert args[0].lower().endswith("powershell.exe")
     assert args[args.index("-File") + 1] == str(SCRIPT_ESPERAR)
     assert args[args.index("-Janela") + 1] == "4242" and args[args.index("-EsperaSegundos") + 1] == "300"
+    assert args[args.index("-Navegador") + 1] == "chrome"
     assert not any("http" in a or "tjpr" in a.lower() for a in args if a not in (args[0], str(SCRIPT_ESPERAR)))
+
+
+@pytest.mark.parametrize("navegador, esperado", [("chrome", "chrome"), ("edge", "edge"), ("EDGE", "edge"), ("outro", "chrome")])
+def test_argumentos_esperar_passa_navegador(navegador, esperado):
+    args = argumentos_esperar(4242, 300, navegador)
+    assert args[args.index("-Navegador") + 1] == esperado
 
 
 @pytest.mark.parametrize("janela, espera", [(0, 300), (-1, 300), (True, 300), ("4242", 300), (4242, 0), (4242, 1801), (4242, 30.0)])

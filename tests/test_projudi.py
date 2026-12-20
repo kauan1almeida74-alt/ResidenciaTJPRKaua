@@ -534,6 +534,19 @@ def test_config_projudi_valida():
     cfg = config_projudi(_config(), "Perfil Ficticio 1")
     assert cfg == ConfigProjudi("https://projudi.tjpr.jus.br/projudi/", "10ª CÂMARA CÍVEL", "SERVIDOR FICTICIO A", "principal", "Perfil Ficticio 1")
     assert cfg.chave_extensao is None
+    assert cfg.navegador == "chrome"
+
+
+def test_config_projudi_edge_e_executor_repassa_msedge():
+    config = _config()
+    config["navegador"] = "edge"
+    cfg = config_projudi(config, "Default")
+    assert cfg.navegador == "edge"
+    cliente = ClienteFalso(SiteGravado())
+    resultado = _executor(cliente)(cfg, _cancelamento())
+    assert (resultado.estado, resultado.conectou) == ("concluida", True)
+    argumentos, _ambiente, _pasta = cliente.criado_com
+    assert argumentos[argumentos.index("--browser") + 1] == "msedge"
 
 
 @pytest.mark.parametrize(

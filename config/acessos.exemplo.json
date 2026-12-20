@@ -4,6 +4,7 @@
   "email_institucional": "SEU_EMAIL_INSTITUCIONAL",
   "titulo_painel": "TÍTULO DO CABEÇALHO DO PAINEL (opcional)",
   "monitores": 1,
+  "navegador": "chrome",
   "perfil_chrome": "Default",
   "espera_login_minutos": 5,
   "chave_extensao": "",

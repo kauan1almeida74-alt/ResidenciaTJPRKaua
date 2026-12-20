@@ -43,7 +43,11 @@ def disponivel() -> bool:
     return sys.platform == "win32"
 
 
-def argumentos_esperar(janela: int, espera_s: int) -> list[str]:
+def _navegador_valido(navegador: str) -> str:
+    return "edge" if isinstance(navegador, str) and navegador.strip().lower() == "edge" else "chrome"
+
+
+def argumentos_esperar(janela: int, espera_s: int, navegador: str = "chrome") -> list[str]:
     if type(janela) is not int or janela <= 0:
         raise ValueError("janela inválida")
     if type(espera_s) is not int or not 1 <= espera_s <= ESPERA_MAX_MIN * 60:
@@ -51,6 +55,7 @@ def argumentos_esperar(janela: int, espera_s: int) -> list[str]:
     return [
         powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
         "-File", str(SCRIPT_ESPERAR), "-Janela", str(janela), "-EsperaSegundos", str(espera_s),
+        "-Navegador", _navegador_valido(navegador),
     ]
 
 
@@ -73,10 +78,11 @@ def observar(
     cancelar: threading.Event,
     iniciar: Callable[[list[str]], Any] = _popen_oculto,
     relogio: Callable[[], float] = time.monotonic,
+    navegador: str = "chrome",
 ) -> str | None:
     """Bloqueia até o script responder. Devolve "feito", "tempo" ou "indisponivel"; None se cancelado."""
     try:
-        processo = iniciar(argumentos_esperar(janela, espera_s))
+        processo = iniciar(argumentos_esperar(janela, espera_s, navegador))
     except (OSError, ValueError):
         log.warning("Não foi possível observar o login do TJPR; use o botão do painel.")
         return "indisponivel"
