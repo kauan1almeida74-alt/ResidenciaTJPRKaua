@@ -30,7 +30,8 @@ SCRIPT_ESPERAR = RAIZ / "scripts" / "esperar-login.ps1"
 ESPERA_PADRAO_MIN = 5
 ESPERA_MAX_MIN = 30
 FOLGA_S = 30.0  # o processo é encerrado se passar da espera mais esta folga
-TRADUCAO = {"logado": "feito", "tempo": "tempo", "janela": "indisponivel", "erro": "indisponivel"}
+ERRO_PORTAL = "erro-portal"
+TRADUCAO = {"logado": "feito", "tempo": "tempo", "janela": "indisponivel", "erro": "indisponivel", ERRO_PORTAL: "indisponivel"}
 
 
 def espera_minutos(valor: Any) -> int:
@@ -98,7 +99,11 @@ def observar(
         _encerrar(processo)
         log.warning("Falha ao observar o login do TJPR; use o botão do painel.")
         return "indisponivel"
-    estado = resultado(saida.decode("ascii", errors="replace") if isinstance(saida, bytes) else str(saida))
+    bruto = saida.decode("ascii", errors="replace") if isinstance(saida, bytes) else str(saida)
+    linhas = [linha.strip() for linha in bruto.splitlines() if linha.strip()]
+    if (linhas[-1] if linhas else "") == ERRO_PORTAL:
+        log.warning("A Intranet parou no retorno do login; se já estiver logado, clique em 'Já fiz o login' no painel.")
+    estado = resultado(bruto)
     log.info("Login do TJPR: %s.", estado)  # palavra fixa
     return estado
 

@@ -69,11 +69,20 @@ def test_argumentos_invalidos(janela, espera):
 
 @pytest.mark.parametrize(
     "saida, esperado",
-    [("logado\r\n", "feito"), ("tempo", "tempo"), ("janela", "indisponivel"), ("erro", "indisponivel"), ("", "indisponivel"),
-     ("LOGADO", "indisponivel"), ("https://exemplo.test", "indisponivel"), ("logado extra", "indisponivel"), ("tempo\nlogado", "feito")],
+    [("logado\r\n", "feito"), ("erro-portal\r\n", "indisponivel"), ("erro-portal", "indisponivel"), ("tempo", "tempo"),
+     ("janela", "indisponivel"), ("erro", "indisponivel"), ("", "indisponivel"), ("LOGADO", "indisponivel"),
+     ("https://exemplo.test", "indisponivel"), ("logado extra", "indisponivel"), ("tempo\nlogado", "feito")],
 )
 def test_resultado(saida, esperado):
     assert resultado(saida) == esperado
+
+
+def test_observar_erro_portal_devolve_indisponivel_com_aviso_fixo(caplog):
+    with caplog.at_level(logging.WARNING, logger="painel.login"):
+        estado = observar(4242, 300, threading.Event(), lambda _a: ProcessoFalso(b"erro-portal\r\n"))
+    assert estado == "indisponivel"
+    assert any("Já fiz o login" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+    assert "http" not in caplog.text and "openidconnect" not in caplog.text and "4242" not in caplog.text
 
 
 def test_observar_traduz_a_palavra():
@@ -150,7 +159,7 @@ def test_script_so_le():
 
 def test_script_so_devolve_palavras_fixas():
     texto = _script()
-    saidas = set(re.findall(r"'([a-z]+)'(?:;|\s*$|\s*})", texto, re.M)) - {"https"}
+    saidas = set(re.findall(r"'([a-z-]+)'(?:;|\s*$|\s*})", texto, re.M)) - {"https"}
     assert saidas <= set(login.TRADUCAO)
     assert "Write-Host" not in texto and "Out-File" not in texto and "Write-Output" not in texto
 
