@@ -1,6 +1,8 @@
 ---
 name: resumo-pdf
 description: Resume PDF de cursinho, apostila ou documento longo por trecho, sem carregar o arquivo na conversa principal. Use para resumir ou localizar um tema em PDF.
+model: gemini-helium-medium
+effort: medium
 ---
 
 # Resumo de PDF

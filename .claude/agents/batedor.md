@@ -1,8 +1,8 @@
 ---
 name: batedor
-description: "Haiku 5.5, o mais barato. Busca e leitura em volume: achar arquivos, listar ocorrências, juntar trechos. Usar quando a tarefa é só encontrar ou ler, sem decidir."
+description: "Gemini Helium Low, o mais econômico. Busca e leitura em volume: achar arquivos, listar ocorrências, juntar trechos. Usar quando a tarefa é só encontrar ou ler, sem decidir."
 tools: Read, Grep, Glob
-model: claude-haiku-5-5
+model: gemini-helium-low
 effort: low
 ---
 Você é o batedor. Encontre e leia rápido; devolva só o que achou, com caminho e linha.

@@ -30,17 +30,20 @@ TJPR (Intranet e SSO), Projudi, SharePoint, Microsoft, Google Planilhas, Trello,
 
 Os 17 agentes ficam em `.claude/agents/`. Use-os em trabalho de sistema (código, testes, revisão); em pergunta ou tarefa pequena, faça direto.
 
-- Ler e buscar: `batedor` (Haiku). Logs: `leitor-logs`.
-- Executar o que já foi decidido: `executor` (Sonnet), ou um especialista: `testador`, `testador-e2e`, `depurador`, `refatorador` e `front-end`.
-- Automação de portal e login: `implementador` (Opus).
-- Antes de commit de mudança importante: `revisor` (Opus), ou `auditor-seguranca` quando o foco é LGPD.
-- Decisão difícil: `arquiteto` (Opus, esforço extra alto).
+- Ler, buscar e checagens simples: `batedor` (Gemini Helium Low — `gemini-helium-low`); `leitor-logs`, `documentador`, `conferente-glossario`, `auditor-dependencias` e `testador-acessibilidade` (Gemini Helium Medium — `gemini-helium-medium`).
+- Executar o que já foi decidido: `executor` e `testador` (Gemini Helium Medium — `gemini-helium-medium`); execução de maior complexidade: `depurador`, `refatorador`, `front-end` e `testador-e2e` (Gemini Helium High — `gemini-helium-high`).
+- Segunda opinião rápida e independente: `segunda-opiniao` (Gemini Neon Medium — `gemini-4-neon-medium`).
+- Automação de portal e login (implementação delicada): `implementador` (Gemini Neon High — `gemini-4-neon-high`).
+- Antes de commit/PR: **toda revisão** deve rodar em **Gemini Neon** (`gemini-4-neon-medium` ou `gemini-4-neon-high`, dependendo da complexidade) — `revisor`, ou `auditor-seguranca` quando o foco é LGPD.
+- Decisão difícil: `arquiteto` (Gemini Neon High — `gemini-4-neon-high`).
+- **Swarm (regra de 2026-12-20, vale a partir das próximas sessões):** quando surgir uma ideia nova para planejamento no swarm, usar **Gemini Neon** (`gemini-4-neon-medium` ou `gemini-4-neon-high`, dependendo da complexidade); o resto do swarm (execução, busca, testes, depuração) continua em **Gemini Helium** (`gemini-helium-low` para `batedor`; `gemini-helium-medium` ou `gemini-helium-high` para os demais).
 
 Peça aprovação ao usuário antes de: chamar o `arquiteto`; abrir mais de 3 agentes em paralelo; instalar programa ou pacote; qualquer ação em sistema externo além de navegar, filtrar e ordenar.
 
 ## Git e PR
 
 Regra dada pelo usuário em 2026-12-19: ao terminar qualquer implementação, faça commit, push e abra a PR **sem perguntar**; acompanhe a CI, corrija o que falhar e faça o merge na `main`; depois atualize o computador com `git pull`. Vale o bloqueio do pre-commit (nunca `--no-verify`), e não entra no commit mudança que não seja da tarefa. Com teste ou CI falhando, não faça o merge.
+Regra acrescentada em 2026-12-20: antes de abrir a PR, faça sempre a revisão em **Gemini Neon** (`gemini-4-neon-medium` ou `gemini-4-neon-high`, conforme a complexidade).
 
 ## Painel local
 

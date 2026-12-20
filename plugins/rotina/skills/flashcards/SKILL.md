@@ -1,6 +1,8 @@
 ---
 name: flashcards
 description: Cria flashcards a partir de PDF, lei seca, julgado, anotação ou erros de questões, em arquivo importável. Use quando pedir flashcards ou cartões.
+model: gemini-helium-medium
+effort: medium
 ---
 
 # Flashcards
