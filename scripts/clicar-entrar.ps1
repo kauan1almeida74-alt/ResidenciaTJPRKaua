@@ -24,6 +24,7 @@ $HostLogin = 'sso.tjpr.jus.br'
 # A Intranet passa por aqui antes de redirecionar para o login: e so transicao.
 $HostPortal = 'www.tjpr.jus.br'
 $CaminhoPortal = '/c/portal/login'
+$CaminhoCallback = '/c/portal/login/openidconnect'
 $CaminhoLogado = '/group/'
 $NomeBotao = 'ENTRAR'
 
@@ -91,6 +92,7 @@ function Get-Situacao($doc) {
   if ($u.Host -ceq $HostLogin -and $u.IsDefaultPort -and [string]::IsNullOrEmpty($u.UserInfo)) { return 'login' }
   if ($u.Host -ceq $HostPortal -and $u.IsDefaultPort -and [string]::IsNullOrEmpty($u.UserInfo)) {
     if ($u.AbsolutePath.StartsWith($CaminhoLogado, [StringComparison]::Ordinal)) { return 'ja-logado' }
+    if ($u.AbsolutePath -ceq $CaminhoCallback -or $u.AbsolutePath.StartsWith("$CaminhoCallback/", [StringComparison]::Ordinal)) { return 'outra' }
     if ($u.AbsolutePath.StartsWith($CaminhoPortal, [StringComparison]::Ordinal)) { return 'carregando' }
   }
   return 'outra'

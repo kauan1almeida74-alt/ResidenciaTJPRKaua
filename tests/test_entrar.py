@@ -103,6 +103,15 @@ def test_script_nao_devolve_url_nem_titulo():
     assert "Write-Host" not in texto and "Out-File" not in texto
 
 
+def test_script_trata_callback_openidconnect_como_outra_antes_de_carregando():
+    texto = SCRIPT_ENTRAR.read_text(encoding="utf-8")
+    assert "$CaminhoCallback = '/c/portal/login/openidconnect'" in texto
+    pos_callback = texto.index("StartsWith(\"$CaminhoCallback/\"")
+    pos_portal = texto.index("StartsWith($CaminhoPortal")
+    assert pos_callback < pos_portal
+    assert "return 'outra'" in texto[pos_callback:pos_portal]
+
+
 def test_fora_do_windows_nao_roda(monkeypatch):
     monkeypatch.setattr(entrar.sys, "platform", "linux")
     assert apertar_entrar(4242) is False

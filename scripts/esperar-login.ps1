@@ -9,7 +9,7 @@
 #   na URL, caminho comecando com /group/ (o login real volta para /group/guest), estavel por 3 s.
 # - Confere a cada 1 s.
 # - Saida: uma palavra fixa, sem URL, titulo nem conteudo da pagina:
-#   logado, tempo, janela (janela invalida ou fechada) ou erro.
+#   logado, erro-portal, tempo, janela (janela invalida ou fechada) ou erro.
 param(
   [Parameter(Mandatory = $true)][long]$Janela,
   [ValidateRange(1, 1800)][int]$EsperaSegundos = 300
@@ -18,7 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 $HostLogado = 'www.tjpr.jus.br'
 $CaminhoLogado = '/group/'
+$CaminhoCallback = '/c/portal/login/openidconnect'
 $EstavelSegundos = 3
+$CallbackTravadoSegundos = 8
 
 try {
   Add-Type -Namespace Painel -Name JanelaLogin -MemberDefinition @'
@@ -79,6 +81,19 @@ function Test-Logado($doc) {
   return $u.AbsolutePath.StartsWith($CaminhoLogado, [StringComparison]::Ordinal)
 }
 
+# $true so se o documento parou no callback OIDC da Intranet. A URL nao sai desta funcao.
+function Test-CallbackTravado($doc) {
+  $vp = $null
+  if (-not $doc.TryGetCurrentPattern($PadraoValor, [ref]$vp)) { return $false }
+  $u = $null
+  if (-not [Uri]::TryCreate([string]$vp.Current.Value, [UriKind]::Absolute, [ref]$u)) { return $false }
+  if ($u.Scheme -cne 'https') { return $false }
+  if ($u.Host -cne $HostLogado -or -not $u.IsDefaultPort) { return $false }
+  if (-not [string]::IsNullOrEmpty($u.UserInfo)) { return $false }
+  $caminho = $u.AbsolutePath
+  return ($caminho -ceq $CaminhoCallback -or $caminho.StartsWith("$CaminhoCallback/", [StringComparison]::Ordinal))
+}
+
 # A janela ainda existe e ainda e do mesmo processo do Chrome?
 function Test-Janela {
   if (-not [Painel.JanelaLogin]::IsWindow([IntPtr]$Janela)) { return $false }
@@ -87,21 +102,29 @@ function Test-Janela {
 
 $fim = [DateTime]::UtcNow.AddSeconds($EsperaSegundos)
 $logadoDesde = $null
+$callbackDesde = $null
 $erros = 0
 while ([DateTime]::UtcNow -lt $fim) {
   if (-not (Test-Janela)) { 'janela'; exit 0 }
   try {
     $doc = Get-DocumentoPrincipal
     if ($null -ne $doc -and (Test-Logado $doc)) {
+      $callbackDesde = $null
       if ($null -eq $logadoDesde) { $logadoDesde = [DateTime]::UtcNow }
       if (([DateTime]::UtcNow - $logadoDesde).TotalSeconds -ge $EstavelSegundos) { 'logado'; exit 0 }
+    } elseif ($null -ne $doc -and (Test-CallbackTravado $doc)) {
+      $logadoDesde = $null
+      if ($null -eq $callbackDesde) { $callbackDesde = [DateTime]::UtcNow }
+      if (([DateTime]::UtcNow - $callbackDesde).TotalSeconds -ge $CallbackTravadoSegundos) { 'erro-portal'; exit 0 }
     } else {
       $logadoDesde = $null
+      $callbackDesde = $null
     }
     $erros = 0
   } catch {
     # Pagina trocando no meio da consulta: tenta de novo. Erro seguido por 15 s: desiste.
     $logadoDesde = $null
+    $callbackDesde = $null
     $erros++
     if ($erros -ge 15) {
       if (Test-Janela) { 'erro' } else { 'janela' }
