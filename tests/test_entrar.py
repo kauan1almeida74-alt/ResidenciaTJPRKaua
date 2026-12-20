@@ -28,8 +28,15 @@ def test_argumentos_sao_lista_sem_shell_e_so_com_a_janela():
     assert args[0].lower().endswith("powershell.exe")
     assert args[args.index("-File") + 1] == str(SCRIPT_ENTRAR)
     assert args[args.index("-Janela") + 1] == "4242"
+    assert args[args.index("-Navegador") + 1] == "chrome"
     sem_caminhos = [a for a in args if a not in (args[0], str(SCRIPT_ENTRAR))]
     assert not any("http" in a or "tjpr" in a.lower() for a in sem_caminhos)  # host fica fixo no script
+
+
+@pytest.mark.parametrize("navegador, esperado", [("chrome", "chrome"), ("edge", "edge"), ("EDGE", "edge"), ("outro", "chrome")])
+def test_argumentos_entrar_passa_navegador(navegador, esperado):
+    args = argumentos_entrar(4242, navegador)
+    assert args[args.index("-Navegador") + 1] == esperado
 
 
 @pytest.mark.parametrize("janela", [0, -1, True, "4242", 1.5, None])

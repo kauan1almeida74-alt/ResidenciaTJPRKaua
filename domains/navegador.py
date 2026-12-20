@@ -47,6 +47,13 @@ log = logging.getLogger("painel.navegador")
 
 GRUPOS = ("login", "demais")
 ID_LOGIN = "tjpr-login"
+NAVEGADOR_PADRAO = "chrome"
+NAVEGADORES = ("chrome", "edge")
+_CAMINHOS_NAVEGADORES: dict[str, tuple[str, ...]] = {
+    "chrome": ("Google", "Chrome", "Application", "chrome.exe"),
+    "edge": ("Microsoft", "Edge", "Application", "msedge.exe"),
+}
+_NOMES_NAVEGADORES: dict[str, str] = {"chrome": "Chrome", "edge": "Edge"}
 PERFIL_PADRAO = "Default"
 # Começa com letra ou número (nunca "-", que viraria opção do Chrome); até 40 caracteres.
 _PERFIL_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
@@ -99,13 +106,20 @@ class Plano:
     janelas: tuple[Janela, ...]
     abas: tuple[Aba, ...]  # na ordem da configuração
     entrar: bool = False  # apertar ENTRAR na janela aberta (só no grupo `login`)
+    navegador: str = NAVEGADOR_PADRAO
 
     def sem(self, ident: str) -> "Plano":
         """O mesmo plano sem a aba `ident`; janela que fica vazia sai do plano."""
         janelas_restantes = tuple(
             Janela(j.tela, tuple(a for a in j.abas if a.id != ident)) for j in self.janelas
         )
-        return Plano(self.perfil, tuple(j for j in janelas_restantes if j.abas), tuple(a for a in self.abas if a.id != ident), self.entrar)
+        return Plano(
+            self.perfil,
+            tuple(j for j in janelas_restantes if j.abas),
+            tuple(a for a in self.abas if a.id != ident),
+            self.entrar,
+            self.navegador,
+        )
 
 
 @dataclass(frozen=True)
@@ -127,6 +141,15 @@ def url_segura(url: Any) -> str | None:
     if partes.scheme != "https" or not partes.hostname or not url.startswith("https://"):
         return None
     return url
+
+
+def navegador_seguro(valor: Any) -> str:
+    """Aceita "chrome" ou "edge" (sem diferenciar maiúsculas); outro valor vira "chrome"."""
+    if isinstance(valor, str):
+        limpo = valor.strip().lower()
+        if limpo in NAVEGADORES:
+            return limpo
+    return NAVEGADOR_PADRAO
 
 
 def perfil_seguro(valor: Any) -> str:
@@ -171,31 +194,38 @@ def planejar(config: Mapping[str, Any], grupo: str) -> Plano:
     """Quais janelas e abas abrir. `login`: só a etapa tjpr-login. `demais`: o resto, uma janela por tela."""
     abas = _abas_da_config(config)
     perfil = perfil_seguro(config.get("perfil_chrome"))
+    navegador = navegador_seguro(config.get("navegador"))
     if grupo == "login":
         login = [aba for aba in abas if aba.id == ID_LOGIN]
         if not login:
             raise SemConfiguracao("A etapa de login do TJPR não está configurada com um link https.")
-        return Plano(perfil, (Janela(login[0].tela, (login[0],)),), (login[0],), entrar=True)
+        return Plano(perfil, (Janela(login[0].tela, (login[0],)),), (login[0],), entrar=True, navegador=navegador)
     demais = [aba for aba in abas if aba.id != ID_LOGIN]
     if not demais:
         raise SemConfiguracao("Nenhuma outra etapa está configurada com um link https.")
     por_tela = [Janela(tela, tuple(a for a in demais if a.tela == tela)) for tela in ("principal", "secundaria")]
-    return Plano(perfil, tuple(j for j in por_tela if j.abas), tuple(demais))
+    return Plano(perfil, tuple(j for j in por_tela if j.abas), tuple(demais), navegador=navegador)
 
 
 def argumentos_chrome(chrome: str, perfil: str, urls: Sequence[str]) -> list[str]:
     return [chrome, f"--profile-directory={perfil}", "--new-window", *urls]
 
 
-def localizar_chrome(ambiente: Mapping[str, str] | None = None) -> str | None:
-    """Procura o chrome.exe em %ProgramFiles%, %ProgramW6432%, %ProgramFiles(x86)% e %LOCALAPPDATA%."""
+def localizar_navegador(navegador: str = NAVEGADOR_PADRAO, ambiente: Mapping[str, str] | None = None) -> str | None:
+    """Procura chrome.exe ou msedge.exe em %ProgramFiles%, %ProgramW6432%, %ProgramFiles(x86)% e %LOCALAPPDATA%."""
     ambiente = os.environ if ambiente is None else ambiente
+    relativo = _CAMINHOS_NAVEGADORES[navegador_seguro(navegador)]
     bases = [ambiente.get(n) for n in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA")]
     for base in filter(None, bases):
-        candidato = Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        candidato = Path(base).joinpath(*relativo)
         if candidato.is_file():
             return str(candidato)
     return None
+
+
+def localizar_chrome(ambiente: Mapping[str, str] | None = None) -> str | None:
+    """Procura o chrome.exe em %ProgramFiles%, %ProgramW6432%, %ProgramFiles(x86)% e %LOCALAPPDATA%."""
+    return localizar_navegador("chrome", ambiente)
 
 
 def _popen_destacado(argumentos: list[str]) -> None:
@@ -239,9 +269,11 @@ class LancadorChrome:
 
         `ao_travar` roda só depois de pegar a trava (pedido recusado com 409 não chega a chamá-lo).
         """
-        chrome = self.localizar()
+        nav = navegador_seguro(plano.navegador)
+        nome = _NOMES_NAVEGADORES[nav]
+        chrome = localizar_navegador(nav) if self.localizar is localizar_chrome else self.localizar()
         if not chrome:
-            raise ChromeNaoEncontrado("Chrome não encontrado neste computador.")
+            raise ChromeNaoEncontrado(f"{nome} não encontrado neste computador.")
         # Dois cliques seguidos não misturam as janelas. Sem esperar para sempre: se a rotina
         # anterior ficar presa, o pedido novo recebe 409 em vez de prender outra thread.
         if not self._trava.acquire(timeout=self.espera_trava_s):
@@ -257,6 +289,7 @@ class LancadorChrome:
             self._trava.release()
 
     def _abrir_janelas(self, chrome: str, plano: Plano, monitores: int) -> Abertura:
+        nome = _NOMES_NAVEGADORES[navegador_seguro(plano.navegador)]
         area = self._segundo_monitor() if monitores == 2 else None
         acionado = False
         janela_login: int | None = None
@@ -268,7 +301,7 @@ class LancadorChrome:
             try:
                 self.popen(argumentos_chrome(chrome, plano.perfil, [aba.url for aba in janela.abas]))
             except OSError:
-                raise ErroAbertura("Não foi possível abrir o Chrome.") from None
+                raise ErroAbertura(f"Não foi possível abrir o {nome}.") from None
             if antes is None:
                 continue
             nova = self._achar_nova(chrome, antes)
@@ -276,7 +309,7 @@ class LancadorChrome:
                 self._mover(nova, area)
             if plano.entrar and janela_login is None:
                 janela_login = nova
-                acionado = self._apertar(nova)
+                acionado = self._apertar(nova, plano.navegador)
         return Abertura(acionado, janela_login)
 
     # Achar e mover janela e apertar ENTRAR são extras: erro do Win32 (ctypes) ou do UI Automation
@@ -317,10 +350,12 @@ class LancadorChrome:
         if not movida:
             log.warning("Janela da tela secundária não foi movida para o segundo monitor.")
 
-    def _apertar(self, nova: int | None) -> bool:
+    def _apertar(self, nova: int | None, navegador: str = NAVEGADOR_PADRAO) -> bool:
         if nova is None:
             return False
         try:
+            if self.apertar_entrar is entrar_tjpr.apertar_entrar:
+                return self.apertar_entrar(nova, navegador=navegador) is True
             return self.apertar_entrar(nova) is True
         except Exception:  # noqa: BLE001
             log.warning("Falha ao apertar ENTRAR; faça o login na janela aberta.")
@@ -380,7 +415,10 @@ def abrir(
         abertura = lancador.abrir_detalhado(plano, monitores, ao_travar=reiniciar)
         resposta["entrar"] = abertura.entrar is True
         if automacao is not None and abertura.janela is not None:
-            resposta["detecta_login"] = automacao.observar_login(abertura.janela, resposta["espera_s"]) is True
+            if plano.navegador == NAVEGADOR_PADRAO:
+                resposta["detecta_login"] = automacao.observar_login(abertura.janela, resposta["espera_s"]) is True
+            else:
+                resposta["detecta_login"] = automacao.observar_login(abertura.janela, resposta["espera_s"], plano.navegador) is True
         log.info("Abertas %d janela(s) e %d aba(s).", len(plano.janelas), total_abas)
         return resposta
     cfg = _projudi_automatico(config, plano, automacao)
@@ -390,7 +428,7 @@ def abrir(
         lancador.abrir(plano_chrome, monitores)
     if cfg is not None:
         aba = next(a for a in plano.abas if a.id == projudi.ID_PROJUDI)
-        plano_projudi = Plano(plano.perfil, (Janela(aba.tela, (aba,)),), (aba,))
+        plano_projudi = Plano(plano.perfil, (Janela(aba.tela, (aba,)),), (aba,), navegador=plano.navegador)
         situacao = automacao.iniciar_projudi(cfg, lambda: _abrir_projudi_normal(lancador, plano_projudi, monitores), geracao)
         if situacao == "iniciada":
             resposta["projudi_automatico"] = True
@@ -406,7 +444,7 @@ def _projudi_automatico(config: Mapping[str, Any], plano: Plano, automacao: Any)
     """Configuração da automação do Projudi, se ela puder rodar agora; senão None (abre como antes)."""
     if automacao is None or not any(a.id == projudi.ID_PROJUDI for a in plano.abas):
         return None
-    cfg = projudi.config_projudi(dict(config), plano.perfil)
+    cfg = projudi.config_projudi(dict(config), plano.perfil, navegador=plano.navegador)
     if cfg is None or not automacao.projudi_livre() or not automacao.projudi_disponivel():
         return None
     return cfg

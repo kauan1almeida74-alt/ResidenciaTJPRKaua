@@ -44,7 +44,10 @@ class Automacao:
         em_fundo: Callable[[Callable[[], None]], None] = _em_fundo,
     ):
         # Sem peça indicada, usa a real, procurada só na hora do uso (os testes trocam no módulo).
-        self._observar = observar or (lambda janela, espera_s, cancelar: login_tjpr.observar(janela, espera_s, cancelar))
+        self._observar_padrao = observar is None
+        self._observar = observar or (
+            lambda janela, espera_s, cancelar, navegador="chrome": login_tjpr.observar(janela, espera_s, cancelar, navegador=navegador)
+        )
         self._observar_disponivel = observar_disponivel or (lambda: login_tjpr.disponivel())
         self.executor = executor if executor is not None else projudi.ExecutorProjudi()
         self._em_fundo = em_fundo
@@ -85,7 +88,7 @@ class Automacao:
 
     # --- login ---
 
-    def observar_login(self, janela: int, espera_s: int) -> bool:
+    def observar_login(self, janela: int, espera_s: int, navegador: str = "chrome") -> bool:
         """Começa a observar a janela do login. True só se a observação começou."""
         if type(janela) is not int or janela <= 0 or not self._observar_disponivel():
             return False
@@ -100,7 +103,10 @@ class Automacao:
 
         def rodar() -> None:
             try:
-                resultado = self._observar(janela, espera_s, cancelar)
+                if self._observar_padrao:
+                    resultado = self._observar(janela, espera_s, cancelar, navegador)
+                else:
+                    resultado = self._observar(janela, espera_s, cancelar)
             except Exception:  # noqa: BLE001
                 log.warning("Falha ao observar o login do TJPR; use o botão do painel.")
                 resultado = "indisponivel"

@@ -357,3 +357,25 @@ def test_abrir_sem_automacao_continua_como_antes():
     assert resposta["projudi_automatico"] is False and len(sistema.comandos) == 2
     resposta = navegador.abrir(FICTICIO, "login", 1, sistema.lancador(), simular=False)
     assert resposta["detecta_login"] is False and resposta["espera_s"] == 300
+
+
+@pytest.mark.parametrize("valor, esperado", [(None, "chrome"), ("", "chrome"), ("chrome", "chrome"), ("edge", "edge"), (" EDGE ", "edge"), ("firefox", "chrome")])
+def test_navegador_seguro(valor, esperado):
+    assert navegador.navegador_seguro(valor) == esperado
+
+
+def test_planejar_preserva_navegador_edge():
+    config = _config()
+    config["navegador"] = "edge"
+    plano = planejar(config, "demais")
+    assert plano.navegador == "edge"
+    assert plano.sem("pasta").navegador == "edge"
+
+
+def test_localizar_navegador_edge(tmp_path):
+    assert navegador.localizar_navegador("edge", {}) is None
+    exe = tmp_path / "x86" / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    assert navegador.localizar_navegador("edge", {"ProgramFiles(x86)": str(tmp_path / "x86")}) == str(exe)
+    assert navegador.localizar_navegador("chrome", {"ProgramFiles(x86)": str(tmp_path / "x86")}) is None

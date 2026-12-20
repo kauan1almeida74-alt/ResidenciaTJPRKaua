@@ -58,13 +58,13 @@ _PAPEIS_ACAO = frozenset({"link", "button", "combobox", "listbox", "textbox", "c
 
 # Mensagens fixas (sem conteúdo de página).
 PEDIU_LOGIN = "O Projudi pediu login. Faça o login e siga pelo Projudi."
-SEM_CONEXAO = "Não foi possível controlar o Chrome pelo Playwright (conexão não permitida ou indisponível). O Projudi foi aberto sem o filtro."
+SEM_CONEXAO = "Não foi possível controlar o navegador pelo Playwright (conexão não permitida ou indisponível). O Projudi foi aberto sem o filtro."
 SEM_PACOTE = "O Playwright MCP não está baixado neste computador. O Projudi foi aberto sem o filtro."
-ABA_INCERTA = "A conexão com o Chrome funcionou, mas não foi possível confirmar a aba do Projudi; confira se ela abriu."
+ABA_INCERTA = "A conexão com o navegador funcionou, mas não foi possível confirmar a aba do Projudi; confira se ela abriu."
 TETO = "A automação do Projudi passou do tempo total e parou; a aba ficou onde estava."
 SELECAO_DEPOIS = "Passo 5: depois de filtrar, \"Tipo de Conclusão\" ou \"Localizador\" não ficou como escolhido."
 SAIU = "A aba saiu do Projudi; a automação parou."
-CONEXAO_CAIU = "A conexão com o Chrome caiu no passo {n} ({nome}); a aba ficou onde estava."
+CONEXAO_CAIU = "A conexão com o navegador caiu no passo {n} ({nome}); a aba ficou onde estava."
 FALHA_PASSO = "Passo {n} ({nome}) falhou: a tela esperada não apareceu; a aba ficou onde estava."
 NOMES_PASSOS = {
     0: "abrir a aba",
@@ -129,6 +129,7 @@ class ConfigProjudi:
     tela: str = "principal"
     perfil: str = "Default"
     chave_extensao: str | None = field(default=None, repr=False)
+    navegador: str = "chrome"
 
 
 @dataclass(frozen=True)
@@ -206,7 +207,16 @@ def url_do_alvo(url: Any, alvo: Alvo = ALVO_REAL) -> str | None:
     return url
 
 
-def config_projudi(config: dict[str, Any], perfil: str, alvo: Alvo = ALVO_REAL) -> ConfigProjudi | None:
+def _navegador_config(valor: Any) -> str:
+    return "edge" if isinstance(valor, str) and valor.strip().lower() == "edge" else "chrome"
+
+
+def config_projudi(
+    config: dict[str, Any],
+    perfil: str,
+    alvo: Alvo = ALVO_REAL,
+    navegador: str | None = None,
+) -> ConfigProjudi | None:
     """Etapa `projudi` pronta para a automação, ou None (falta campo ou o link não é do Projudi)."""
     etapas = config.get("etapas")
     bruta = next((e for e in etapas if isinstance(e, dict) and e.get("id") == ID_PROJUDI), None) if isinstance(etapas, list) else None
@@ -218,7 +228,8 @@ def config_projudi(config: dict[str, Any], perfil: str, alvo: Alvo = ALVO_REAL) 
     if not url or not orgao or not localizador:
         return None
     tela = bruta.get("tela") if bruta.get("tela") in ("principal", "secundaria") else "principal"
-    return ConfigProjudi(url, orgao, localizador, tela, perfil, mcp.chave_extensao_valida(config.get("chave_extensao")))
+    nav = _navegador_config(config.get("navegador") if navegador is None else navegador)
+    return ConfigProjudi(url, orgao, localizador, tela, perfil, mcp.chave_extensao_valida(config.get("chave_extensao")), nav)
 
 
 # --- leitura da página (funções puras, testadas com snapshots fictícios) ---
@@ -784,7 +795,7 @@ class ExecutorProjudi:
             return Resultado("falhou", SEM_CONEXAO, False)
         pasta = tempfile.mkdtemp(prefix=mcp.PREFIXO_PASTA)
         cliente = self._criar_cliente(
-            mcp.argumentos_mcp(node[0], node[1], cfg.perfil, pasta, self.navegador_de_teste),
+            mcp.argumentos_mcp(node[0], node[1], cfg.perfil, pasta, self.navegador_de_teste, cfg.navegador),
             mcp.ambiente_mcp(cfg.chave_extensao),
             pasta,
         )

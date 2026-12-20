@@ -37,20 +37,25 @@ JA_LOGADO = "ja-logado"
 # Palavras que o script pode devolver e o aviso (texto fixo) de cada uma.
 MOTIVOS: dict[str, str] = {
     "outra-pagina": "A janela do login não ficou na página de login do TJPR (talvez já esteja logado); ENTRAR não foi apertado.",
-    "campo-vazio": "O Chrome não preencheu a senha; ENTRAR não foi apertado.",
+    "campo-vazio": "O navegador não preencheu a senha; ENTRAR não foi apertado.",
     "sem-botao": "Botão ENTRAR não encontrado (ou ambíguo) na página de login; nada foi apertado.",
     "tempo": "A página de login não ficou pronta a tempo; ENTRAR não foi apertado.",
-    "janela": "A janela indicada não é do Chrome; ENTRAR não foi apertado.",
+    "janela": "A janela indicada não é do navegador esperado; ENTRAR não foi apertado.",
     "erro": "Falha ao procurar o botão ENTRAR; nada foi apertado.",
 }
 
 
-def argumentos_entrar(janela: int) -> list[str]:
+def _navegador_valido(navegador: str) -> str:
+    return "edge" if isinstance(navegador, str) and navegador.strip().lower() == "edge" else "chrome"
+
+
+def argumentos_entrar(janela: int, navegador: str = "chrome") -> list[str]:
     if type(janela) is not int or janela <= 0:
         raise ValueError("janela inválida")
     return [
         powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
         "-File", str(SCRIPT_ENTRAR), "-Janela", str(janela), "-EsperaSegundos", str(ESPERA_PAGINA_S),
+        "-Navegador", _navegador_valido(navegador),
     ]
 
 
@@ -70,12 +75,16 @@ def resultado(saida: str) -> str:
     return palavra if palavra in (CLICADO, JA_LOGADO) or palavra in MOTIVOS else "erro"
 
 
-def apertar_entrar(janela: int, rodar: Callable[[list[str], float], str] = _rodar_oculto) -> bool:
+def apertar_entrar(
+    janela: int,
+    rodar: Callable[[list[str], float], str] = _rodar_oculto,
+    navegador: str = "chrome",
+) -> bool:
     """Uma única tentativa. True só se o script confirmou que acionou o botão."""
     if sys.platform != "win32" and rodar is _rodar_oculto:
         return False
     try:
-        palavra = resultado(rodar(argumentos_entrar(janela), LIMITE_S))
+        palavra = resultado(rodar(argumentos_entrar(janela, navegador), LIMITE_S))
     except subprocess.TimeoutExpired:
         log.warning("A procura do botão ENTRAR passou do tempo limite; o processo foi encerrado.")
         return False
