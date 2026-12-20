@@ -106,3 +106,50 @@ def test_comando_abrir_quando_pronto_sem_resposta_sai_com_erro(monkeypatch, caps
     monkeypatch.setattr(iniciar, "esperar_e_abrir", lambda _abrir: False)
     assert iniciar.main(["abrir-quando-pronto"]) == 1
     assert "não respondeu" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "valor, esperado",
+    [("chrome", "chrome"), ("edge", "edge"), (" EDGE ", "edge"), ("", None), ("firefox", None), (None, None)],
+)
+def test_navegador_do_ambiente(valor, esperado):
+    ambiente = {} if valor is None else {"PAINEL_NAVEGADOR": valor}
+    assert iniciar._navegador_do_ambiente(ambiente) == esperado
+
+
+@pytest.mark.parametrize("navegador, exe", [("chrome", "C:/falso/chrome.exe"), ("edge", "C:/falso/msedge.exe")])
+def test_abrir_navegador_usa_executavel_quando_painel_navegador_valido(navegador, exe):
+    chamados: list[list[str]] = []
+
+    def popen_falso(args, **_kwargs):
+        chamados.append(args)
+
+    iniciar._abrir_navegador(
+        "http://127.0.0.1:8780",
+        ambiente={"PAINEL_NAVEGADOR": navegador},
+        localizar=lambda nav: exe if nav == navegador else None,
+        popen=popen_falso,
+    )
+    assert chamados == [[exe, "http://127.0.0.1:8780"]]
+
+
+def test_abrir_navegador_faz_fallback_se_executavel_nao_achado_ou_invalido(monkeypatch):
+    abertos: list[str] = []
+    chamados: list[list[str]] = []
+    monkeypatch.setattr(iniciar.sys, "platform", "win32")
+    monkeypatch.setattr(iniciar.os, "startfile", abertos.append, raising=False)
+
+    iniciar._abrir_navegador(
+        "http://127.0.0.1:8780",
+        ambiente={"PAINEL_NAVEGADOR": "edge"},
+        localizar=lambda _nav: None,
+        popen=lambda args, **_kwargs: chamados.append(args),
+    )
+    iniciar._abrir_navegador(
+        "http://127.0.0.1:8780",
+        ambiente={"PAINEL_NAVEGADOR": "firefox"},
+        localizar=lambda _nav: "C:/falso/chrome.exe",
+        popen=lambda args, **_kwargs: chamados.append(args),
+    )
+    assert chamados == []
+    assert abertos == ["http://127.0.0.1:8780", "http://127.0.0.1:8780"]
