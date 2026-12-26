@@ -162,6 +162,7 @@ class SessaoUnica:
         self._cliente: Any = None
         self._pasta: str | None = None
         self._ok_intranet = False
+        self._login_publicado = False  # "feito" ou "tempo" já saiu: o fim da sessão não troca
         self._intranet = threading.Event()
         self._pedido = threading.Event()
         self._prontas = threading.Event()
@@ -214,7 +215,7 @@ class SessaoUnica:
             self._fim.set()
             if projudi_pendente and self._pedido.is_set():
                 self._publicar("projudi", projudi.Resultado("falhou", projudi.ABA_INCERTA, True))
-            if not self._pedido.is_set():
+            if not self._pedido.is_set() and not self._login_publicado:
                 self._publicar("login", "indisponivel")
             self._publicar("abertura", "parada")
             self._soltar_cliente()
@@ -326,6 +327,7 @@ class SessaoUnica:
         while not self._pedido.is_set():
             seguidas = seguidas + 1 if self._logado() else 0
             if seguidas >= 2:
+                self._login_publicado = True
                 self._publicar("login", "feito")
                 log.info("Login do TJPR: feito.")
                 limite = self._relogio() + self.limites.pedido_s
@@ -337,12 +339,13 @@ class SessaoUnica:
                     self._pedido.wait(0.5)
                 return
             if self._relogio() >= fim:
+                self._login_publicado = True
                 self._publicar("login", "tempo")
                 self._pedido_nao_veio()
             self._pausa()
 
     def _pedido_nao_veio(self) -> None:
-        self.cancelamento.cancelar()  # daqui em diante nada mais muda o estado
+        self.cancelamento.cancelar()
         raise _Fim()
 
     def _pausa(self) -> None:

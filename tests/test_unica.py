@@ -152,7 +152,7 @@ def test_login_que_nao_vem_termina_em_tempo_sem_abrir_o_resto():
     nav = NavegadorFalso({ABAS[0][1]: SSO})
     sessao, publicados = _sessao(nav)
     sessao.rodar()
-    assert ("login", "tempo") in publicados and nav.abas == [SSO] and nav.lidas == []
+    assert [v for c, v in publicados if c == "login"] == ["tempo"] and nav.abas == [SSO] and nav.lidas == []
     assert not sessao.ativa()
 
 
