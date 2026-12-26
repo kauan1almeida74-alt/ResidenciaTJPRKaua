@@ -40,7 +40,8 @@ from urllib.parse import urlsplit
 from domains import entrar as entrar_tjpr
 from domains import janelas
 from domains import login as login_tjpr
-from domains import projudi
+from domains import mcp, projudi, unica
+from core.config import HOST, PORTA
 from domains.etapas import item_publico
 
 log = logging.getLogger("painel.navegador")
@@ -59,6 +60,8 @@ PERFIL_PADRAO = "Default"
 # Começa com letra ou número (nunca "-", que viraria opção do Chrome); até 40 caracteres.
 _PERFIL_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
 LIMITE_URL = 4096
+# Aba de espera (do próprio painel) que abre a janela nova da rotina e se fecha sozinha.
+URL_ESPERA = f"http://{HOST}:{PORTA}/abrindo.html"
 ESPERA_TRAVA_S = 2.0  # quanto um segundo pedido espera a rotina em andamento antes de desistir
 
 
@@ -200,8 +203,9 @@ def _abas_da_config(config: Mapping[str, Any]) -> list[Aba]:
     return abas
 
 
-def planejar(config: Mapping[str, Any], grupo: str) -> Plano:
-    """Quais janelas e abas abrir. `login`: só a etapa tjpr-login. `demais`: o resto, uma janela por tela."""
+def planejar(config: Mapping[str, Any], grupo: str, monitores: int = 2) -> Plano:
+    """Quais janelas e abas abrir. `login`: só a etapa tjpr-login. `demais`: o resto, uma janela por
+    tela; com 1 monitor, tudo numa janela só, na ordem de `unica.ORDEM`."""
     abas = _abas_da_config(config)
     perfil = perfil_seguro(config.get("perfil_chrome"))
     navegador = navegador_resolvido(config)
@@ -213,6 +217,10 @@ def planejar(config: Mapping[str, Any], grupo: str) -> Plano:
     demais = [aba for aba in abas if aba.id != ID_LOGIN]
     if not demais:
         raise SemConfiguracao("Nenhuma outra etapa está configurada com um link https.")
+    if monitores == 1:
+        ordem = unica.ordenar([a.id for a in demais])
+        demais.sort(key=lambda a: ordem.index(a.id))
+        return Plano(perfil, (Janela("principal", tuple(demais)),), tuple(demais), navegador=navegador)
     por_tela = [Janela(tela, tuple(a for a in demais if a.tela == tela)) for tela in ("principal", "secundaria")]
     return Plano(perfil, tuple(j for j in por_tela if j.abas), tuple(demais), navegador=navegador)
 
@@ -295,6 +303,37 @@ class LancadorChrome:
                 except Exception:  # noqa: BLE001
                     log.warning("Não foi possível descartar a rotina anterior.")
             return self._abrir_janelas(chrome, plano, monitores)
+        finally:
+            self._trava.release()
+
+    def abrir_unica(self, plano: Plano, iniciar: Callable[[], Any], ao_travar: Callable[[], None],
+                    desistir: Callable[[], None]) -> tuple[Abertura, Any]:
+        """Janela nova para a rotina de sessão única e ENTRAR só nela. Devolve (abertura, sessão).
+
+        Se a sessão não abrir a Intranet, abre o login pelo navegador, como antes (sessão None).
+        """
+        nav = navegador_seguro(plano.navegador)
+        nome = _NOMES_NAVEGADORES[nav]
+        chrome = localizar_navegador(nav) if self.localizar is localizar_chrome else self.localizar()
+        if not chrome:
+            raise ChromeNaoEncontrado(f"{nome} não encontrado neste computador.")
+        if not self._trava.acquire(timeout=self.espera_trava_s):
+            raise RotinaEmAndamento("Rotina já em andamento.")
+        try:
+            ao_travar()
+            antes = self._janelas_antes(chrome)
+            try:
+                self.popen(argumentos_chrome(chrome, plano.perfil, [URL_ESPERA]))
+            except OSError:
+                desistir()
+                raise ErroAbertura(f"Não foi possível abrir o {nome}.") from None
+            # A conexão da extensão abre na última janela usada: espera a nova aparecer.
+            nova = self._achar_nova(chrome, antes) if antes is not None else None
+            sessao = iniciar()
+            if sessao.esperar_intranet():
+                return Abertura(self._apertar(nova, plano.navegador), nova), sessao
+            desistir()
+            return self._abrir_janelas(chrome, plano, 1), None
         finally:
             self._trava.release()
 
@@ -404,7 +443,7 @@ def abrir(
     """Abre o grupo pedido e devolve só id, nome e tela do que foi aberto, se o ENTRAR foi acionado
     e se a observação do login (`login`) ou a automação do Projudi (`demais`) começou."""
     config = ler_config(config_local)
-    plano = planejar(config, grupo)
+    plano = planejar(config, grupo, monitores)
     total_abas = len(plano.abas)
     resposta: dict[str, Any] = {"abertas": [aba.publica() for aba in plano.abas], "simulado": simular, "entrar": False}
     # Rotina nova (login) zera as automações; o reinício só vale depois de pegar a trava da abertura.
@@ -422,7 +461,21 @@ def abrir(
         log.warning("Simulação (PAINEL_SEM_ABRIR=1): %d janela(s) e %d aba(s) seriam abertas.", len(plano.janelas), total_abas)
         return resposta
     if grupo == "login":
-        abertura = lancador.abrir_detalhado(plano, monitores, ao_travar=reiniciar)
+        cfg_unica = _config_unica(config, monitores, automacao)
+        if cfg_unica is not None:
+            def comecar() -> None:
+                automacao.reiniciar()
+                automacao.preparar_unica()
+
+            abertura, sessao = lancador.abrir_unica(
+                plano, lambda: automacao.iniciar_unica(cfg_unica), comecar, automacao.desistir_unica
+            )
+            if sessao is not None:
+                resposta.update(entrar=abertura.entrar is True, detecta_login=True)
+                log.info("Intranet aberta no grupo da rotina.")
+                return resposta
+        else:
+            abertura = lancador.abrir_detalhado(plano, monitores, ao_travar=reiniciar)
         resposta["entrar"] = abertura.entrar is True
         if automacao is not None and abertura.janela is not None:
             if plano.navegador == NAVEGADOR_PADRAO:
@@ -431,6 +484,20 @@ def abrir(
                 resposta["detecta_login"] = automacao.observar_login(abertura.janela, resposta["espera_s"], plano.navegador) is True
         log.info("Abertas %d janela(s) e %d aba(s).", len(plano.janelas), total_abas)
         return resposta
+    sessao = automacao.sessao_unica() if automacao is not None else None
+    if sessao is not None:
+        automatico = sessao.cfg.projudi is not None
+        if automatico:
+            automacao.projudi_da_unica()
+        if sessao.abrir_demais():
+            abertas = [a.publica() for a in plano.abas if a.id in sessao.abertas]
+            resposta.update(
+                abertas=abertas, unica=True, pendencias=dict(sessao.pendencias),
+                projudi_automatico=automatico and projudi.ID_PROJUDI in sessao.abertas,
+            )
+            log.info("Abertas %d aba(s) no grupo da rotina.", len(sessao.abertas))
+            return resposta
+        automacao.desistir_unica()
     cfg = _projudi_automatico(config, plano, automacao)
     plano_chrome = plano.sem(projudi.ID_PROJUDI) if cfg is not None else plano
     if plano_chrome.janelas:
@@ -448,6 +515,19 @@ def abrir(
         # "descartada": a rotina foi reiniciada durante este pedido; o Projudi não abre.
     log.info("Abertas %d janela(s) e %d aba(s).", len(plano.janelas), total_abas)
     return resposta
+
+
+def _config_unica(config: Mapping[str, Any], monitores: int, automacao: Any) -> unica.Config | None:
+    """Configuração da rotina de sessão única; None se ela não vale agora (2 monitores, sem Node)."""
+    if monitores != 1 or automacao is None or not automacao.unica_disponivel():
+        return None
+    perfil = perfil_seguro(config.get("perfil_chrome"))
+    navegador = navegador_resolvido(config)
+    return unica.montar(
+        [(a.id, a.url) for a in _abas_da_config(config)], perfil, navegador,
+        mcp.chave_do_navegador(config, navegador),
+        projudi.config_projudi(dict(config), perfil, navegador=navegador), espera_login_s(config),
+    )
 
 
 def _projudi_automatico(config: Mapping[str, Any], plano: Plano, automacao: Any) -> projudi.ConfigProjudi | None:

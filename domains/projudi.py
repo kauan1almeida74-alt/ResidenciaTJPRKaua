@@ -229,7 +229,7 @@ def config_projudi(
         return None
     tela = bruta.get("tela") if bruta.get("tela") in ("principal", "secundaria") else "principal"
     nav = _navegador_config(config.get("navegador") if navegador is None else navegador)
-    return ConfigProjudi(url, orgao, localizador, tela, perfil, mcp.chave_extensao_valida(config.get("chave_extensao")), nav)
+    return ConfigProjudi(url, orgao, localizador, tela, perfil, mcp.chave_do_navegador(config, nav), nav)
 
 
 # --- leitura da página (funções puras, testadas com snapshots fictícios) ---
@@ -481,6 +481,13 @@ class Passos:
         if self.prazo is None:
             self.prazo = self._relogio() + self.limites.teto_s
         self._abrir_aba()
+        self.executar_na_aba()
+
+    def executar_na_aba(self) -> None:
+        """Passos 1 a 6 na aba atual, que já tem de estar no Projudi."""
+        if self.prazo is None:
+            self.prazo = self._relogio() + self.limites.teto_s
+        self.conectou = True
         if self._passo1_entrar() != "despacho":
             self._passo2_orgao()
         self._passo3_despacho()

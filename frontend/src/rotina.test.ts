@@ -129,6 +129,19 @@ describe("rotina real: redutor", () => {
     expect(tiques(p, ESPERA_LOGIN_S + 5)).toEqual(p);
   });
 
+  it("na janela única a nota diz o grupo e só pede o que falta", () => {
+    const abertas = ["sharepoint", "projudi", "planilha-gabinete", "outra"].map((id) => ({ id, nome: "x", tela: "principal" as const }));
+    const evento = { tipo: "abertas" as const, hora: H, monitores: 1 as const, abertas, unica: true };
+    const p = reduzir(confirmado(), { ...evento, pendencias: { sharepoint: "login" } });
+    expect(p.notas.slice(1)).toEqual([
+      'Aberta no grupo "Gabinete" · Faça o login nessa aba.',
+      'Aberta no grupo "Gabinete" · Filtro não automático desta vez: confira o Projudi.',
+      'Aberta no grupo "Gabinete", na aba do mês mais recente',
+      'Aberta no grupo "Gabinete"',
+    ]);
+    expect(reduzir(confirmado(), { ...evento, pendencias: { "planilha-gabinete": "mes" } }).notas[3]).toContain("Escolha a aba do mês");
+  });
+
   it("abertas conclui com a tela e as notas, e marca as não abertas", () => {
     const p = reduzir(confirmado(), {
       tipo: "abertas",

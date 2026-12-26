@@ -354,7 +354,7 @@ def test_plano_sem_uma_aba_tira_a_janela_vazia():
 def test_abrir_sem_automacao_continua_como_antes():
     sistema = Sistema()
     resposta = navegador.abrir(FICTICIO, "demais", 1, sistema.lancador(), simular=False)
-    assert resposta["projudi_automatico"] is False and len(sistema.comandos) == 2
+    assert resposta["projudi_automatico"] is False and len(sistema.comandos) == 1
     resposta = navegador.abrir(FICTICIO, "login", 1, sistema.lancador(), simular=False)
     assert resposta["detecta_login"] is False and resposta["espera_s"] == 300
 

@@ -50,9 +50,9 @@ def porta_em_uso(host: str = HOST, porta: int = PORTA) -> bool:
 
 
 def _arquivos_do_front(front: Path) -> Iterable[Path]:
-    src = front / "src"
-    if src.is_dir():
-        yield from (p for p in src.rglob("*") if p.is_file())
+    for pasta in (front / "src", front / "public"):
+        if pasta.is_dir():
+            yield from (p for p in pasta.rglob("*") if p.is_file())
     for nome in ("index.html", "package.json", "vite.config.ts", "tsconfig.json"):
         caminho = front / nome
         if caminho.is_file():

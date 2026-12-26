@@ -6,7 +6,7 @@ function json(corpo: unknown, status = 200): Response {
 }
 
 // Valores quando os campos faltam na resposta.
-const PADRAO = { detectaLogin: false, esperaS: 300, projudiAutomatico: false, tetoProjudiS: 480 };
+const PADRAO = { detectaLogin: false, esperaS: 300, projudiAutomatico: false, unica: false, pendencias: {}, tetoProjudiS: 480 };
 
 describe("api da rotina", () => {
   it("abrirRotina lê detecta_login, espera_s e projudi_automatico", async () => {

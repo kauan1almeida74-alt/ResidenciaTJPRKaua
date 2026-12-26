@@ -357,7 +357,7 @@ def _urls(sistema):
 def test_estado_inicial_e_so_get(cliente):
     resposta = cliente.get(ESTADO)
     assert resposta.status_code == 200
-    assert resposta.json() == {"login": "parado", "projudi": "parado", "projudi_mensagem": ""}
+    assert resposta.json() == {"login": "parado", "projudi": "parado", "projudi_mensagem": "", "abertura": "parada"}
     cab = {CABECALHO: _chave(cliente), "Content-Type": "application/json"}
     for metodo in ("POST", "PUT", "DELETE", "PATCH"):
         assert cliente.request(metodo, ESTADO, headers=cab, content="{}").status_code == 405
@@ -400,11 +400,11 @@ def test_demais_com_projudi_automatico_nao_abre_o_projudi_pelo_chrome(sistema, p
     assert corpo["projudi_automatico"] is True and corpo["entrar"] is False
     assert [a["id"] for a in corpo["abertas"]] == ["pasta", "sem-tela", "projudi"]  # continua em "abertas"
     assert URL_PROJUDI not in sum(sistema.comandos, [])
-    assert _urls(sistema) == [["https://example.com/pasta"], ["https://example.com/x"]]  # principal por último
+    assert _urls(sistema) == [["https://example.com/pasta", "https://example.com/x"]]  # 1 monitor: uma janela só
     cfg = sistema.executor.execucoes[0]
     assert (cfg.url, cfg.orgao_julgador, cfg.localizador, cfg.perfil) == (URL_PROJUDI, "10ª CÂMARA CÍVEL", "SERVIDOR FICTICIO A", "Perfil Ficticio 1")
     estado = cliente.get(ESTADO)
-    assert estado.json() == {"login": "parado", "projudi": "concluida", "projudi_mensagem": ""}
+    assert estado.json() == {"login": "parado", "projudi": "concluida", "projudi_mensagem": "", "abertura": "parada"}
     for texto in (resposta.text, estado.text):
         assert "ChaveFicticia123" not in texto and "projudi.tjpr" not in texto and "SERVIDOR" not in texto
 
@@ -471,8 +471,8 @@ def test_falha_antes_da_aba_abre_o_projudi_pelo_chrome_depois(pasta_front, tmp_p
     cliente = novo_cliente(sistema, pasta_front, _config_projudi(tmp_path))
     corpo = _post(cliente, ABRIR, {"grupo": "demais", "monitores": 1}).json()
     assert corpo["projudi_automatico"] is True
-    assert _urls(sistema) == [["https://example.com/pasta"], ["https://example.com/x"], [URL_PROJUDI]]
-    assert cliente.get(ESTADO).json() == {"login": "parado", "projudi": "falhou", "projudi_mensagem": projudi.SEM_CONEXAO}
+    assert _urls(sistema) == [["https://example.com/pasta", "https://example.com/x"], [URL_PROJUDI]]
+    assert cliente.get(ESTADO).json() == {"login": "parado", "projudi": "falhou", "projudi_mensagem": projudi.SEM_CONEXAO, "abertura": "parada"}
 
 
 def test_falha_depois_da_aba_nao_abre_de_novo(pasta_front, tmp_path, real):
@@ -493,7 +493,7 @@ def test_login_novo_zera_o_projudi(sistema, pasta_front, tmp_path, real):
     assert cliente.get(ESTADO).json()["projudi"] == "concluida"
     sistema.resposta_login = "tempo"
     _post(cliente, ABRIR, {"grupo": "login", "monitores": 1})
-    assert cliente.get(ESTADO).json() == {"login": "tempo", "projudi": "parado", "projudi_mensagem": ""}
+    assert cliente.get(ESTADO).json() == {"login": "tempo", "projudi": "parado", "projudi_mensagem": "", "abertura": "parada"}
 
 
 def test_demais_sem_projudi_na_configuracao(sistema, cliente, real):
