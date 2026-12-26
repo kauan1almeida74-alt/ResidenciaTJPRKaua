@@ -130,8 +130,8 @@ export function App() {
     try {
       const r = await comChaveDaSessao((chave) => abrirRotina("demais", monitoresUsados, chave));
       if (numero !== execucaoRef.current) return;
-      const { abertas, projudiAutomatico, tetoProjudiS } = r;
-      despachar({ tipo: "abertas", hora: horaAgora(), agora: Date.now(), abertas, monitores: monitoresUsados, projudiAutomatico, tetoProjudiS });
+      const { abertas, projudiAutomatico, tetoProjudiS, unica, pendencias } = r;
+      despachar({ tipo: "abertas", hora: horaAgora(), agora: Date.now(), abertas, monitores: monitoresUsados, projudiAutomatico, tetoProjudiS, unica, pendencias });
       avisarTeste(r.simulado);
     } catch (e) {
       if (numero === execucaoRef.current) falhar(e);

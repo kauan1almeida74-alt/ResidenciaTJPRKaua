@@ -56,7 +56,7 @@ class ExecutorPreso(ExecutorFalso):
 
 
 def test_estado_inicial():
-    assert Automacao(executor=ExecutorFalso()).estado() == {"login": "parado", "projudi": "parado", "projudi_mensagem": ""}
+    assert Automacao(executor=ExecutorFalso()).estado() == {"login": "parado", "projudi": "parado", "projudi_mensagem": "", "abertura": "parada"}
 
 
 def test_login_esperando_e_depois_feito():
@@ -205,7 +205,7 @@ def test_rotina_nova_cancela_o_projudi_e_zera_o_estado():
     assert auto.estado()["projudi"] == "parado"
     _ate(executor.cancelou.is_set)
     _ate(auto.projudi_livre)
-    assert auto.estado() == {"login": "parado", "projudi": "parado", "projudi_mensagem": ""}
+    assert auto.estado() == {"login": "parado", "projudi": "parado", "projudi_mensagem": "", "abertura": "parada"}
     assert abertos == []  # cancelada: nada é aberto pelo Chrome
 
 

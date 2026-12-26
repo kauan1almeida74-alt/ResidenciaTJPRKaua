@@ -60,6 +60,10 @@ export interface RespostaAbrir {
   projudiAutomatico: boolean;
   /** Quanto o painel espera pelo Projudi: `projudi_teto_s` mais a folga. */
   tetoProjudiS: number;
+  /** Tudo aberto numa janela só, no grupo "Gabinete" (só no grupo "demais"). */
+  unica: boolean;
+  /** O que falta fazer à mão em cada etapa aberta: "login" ou "mes". */
+  pendencias: Record<string, string>;
 }
 
 const LOGINS = ["parado", "esperando", "feito", "tempo", "indisponivel"] as const;
@@ -132,6 +136,8 @@ export async function abrirRotina(
     detectaLogin: bruto.detecta_login === true,
     esperaS: typeof espera === "number" && Number.isInteger(espera) && espera > 0 ? espera : ESPERA_LOGIN_S,
     projudiAutomatico: bruto.projudi_automatico === true,
+    unica: bruto.unica === true,
+    pendencias: bruto.pendencias && typeof bruto.pendencias === "object" ? (bruto.pendencias as Record<string, string>) : {},
     tetoProjudiS: typeof teto === "number" && Number.isFinite(teto) && teto > 0 ? Math.ceil(teto) + FOLGA_PROJUDI_S : TETO_PROJUDI_S,
   };
 }

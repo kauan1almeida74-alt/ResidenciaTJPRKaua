@@ -8,6 +8,7 @@
   "perfil_chrome": "Default",
   "espera_login_minutos": 5,
   "chave_extensao": "",
+  "chave_extensao_edge": "",
   "etapas": [
     {
       "id": "tjpr-login",

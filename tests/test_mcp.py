@@ -335,3 +335,39 @@ def test_localizar_node_real(tmp_path, monkeypatch):
     assert modulo.localizar_node({"ProgramFiles": str(tmp_path), "PATH": ""}) is None  # falta o npx-cli.js
     npx.write_bytes(b"")
     assert modulo.localizar_node({"ProgramFiles": str(tmp_path), "PATH": ""}) == (str(node), str(npx))
+
+
+# --- chamadas extras da rotina de sessão única ---
+
+LINK = "https://example.com/pasta"
+
+
+def _cliente_da_rotina(processo):
+    cliente = ClienteMcp(["node", "npx"], {}, ".", popen=lambda *_a: processo, urls_da_rotina=frozenset({LINK}))
+    cliente.iniciar(2)
+    return cliente
+
+
+@pytest.mark.parametrize("nome, argumentos", [
+    ("browser_tabs", {"action": "close", "index": 0}), ("browser_tabs", {"action": "select", "index": 1}), ("browser_navigate", {"url": LINK}),
+])
+def test_rotina_aceita_as_chamadas_extras_na_forma_exata(nome, argumentos):
+    assert _cliente_da_rotina(ProcessoFalso()).ferramenta(nome, argumentos, 2) == f"ok {nome}"
+
+
+@pytest.mark.parametrize("nome, argumentos", [
+    ("browser_tabs", {"action": "close"}), ("browser_tabs", {"action": "close", "index": -1}), ("browser_tabs", {"action": "close", "index": True}),
+    ("browser_tabs", {"action": "select", "index": "0"}), ("browser_navigate", {"url": "https://outro.example.com/"}),
+    ("browser_evaluate", {"function": "x"}), ("browser_type", {"target": "e1", "text": "x"}),
+])
+def test_rotina_recusa_o_resto(nome, argumentos):
+    with pytest.raises(ValueError):
+        _cliente_da_rotina(ProcessoFalso()).ferramenta(nome, argumentos, 2)
+
+
+def test_chave_de_cada_navegador():
+    duas = {"chave_extensao": "ChaveFicticiaChrome", "chave_extensao_edge": "ChaveFicticiaEdge"}
+    assert mcp.chave_do_navegador(duas, "chrome") == "ChaveFicticiaChrome"
+    assert mcp.chave_do_navegador(duas, "edge") == "ChaveFicticiaEdge"
+    assert mcp.chave_do_navegador({"chave_extensao": "ChaveFicticiaChrome"}, "edge") == "ChaveFicticiaChrome"
+    assert mcp.chave_do_navegador({"chave_extensao": "", "chave_extensao_edge": "ChaveFicticiaEdge"}, "chrome") is None

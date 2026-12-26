@@ -44,6 +44,9 @@ PERMITIDAS: dict[str, frozenset[str]] = {
     "browser_wait_for": frozenset({"time"}),
 }
 ACOES_ABAS = frozenset({"list", "new"})  # listar (conectar) e abrir aba nova; nunca fechar nem trocar
+# Só na rotina de sessão única (`domains/unica.py`): fechar a aba em branco da conexão, selecionar uma
+# aba da sessão e recarregar uma etapa (só para os links da configuração).
+ACOES_ABAS_ROTINA = frozenset({"close", "select"})
 PROIBIDAS = frozenset({
     "browser_run_code_unsafe", "browser_file_upload", "browser_type", "browser_fill_form",
     "browser_press_key", "browser_evaluate",
@@ -104,6 +107,13 @@ def apagar_pasta(pasta: str, tentativas: int = 3, pausa_s: float = 0.5) -> bool:
         if tentativa + 1 < tentativas:
             time.sleep(pausa_s)
     return False
+
+
+def chave_do_navegador(config: Mapping[str, Any], navegador: str) -> str | None:
+    """Chave da extensão no navegador em uso (cada instalação tem a sua). No Edge vale
+    `chave_extensao_edge`; sem ela, e no Chrome, `chave_extensao`."""
+    propria = chave_extensao_valida(config.get("chave_extensao_edge")) if navegador == "edge" else None
+    return propria or chave_extensao_valida(config.get("chave_extensao"))
 
 
 def chave_extensao_valida(valor: Any) -> str | None:
@@ -186,7 +196,9 @@ class ClienteMcp:
         pasta: str,
         popen: Callable[[list[str], dict[str, str], str], Any] = _popen_mcp,
         matar_arvore: Callable[[int], None] = _matar_arvore,
+        urls_da_rotina: frozenset[str] = frozenset(),
     ):
+        self._urls_da_rotina = urls_da_rotina  # vazio: só as ferramentas básicas
         self._argumentos = argumentos
         self._ambiente = ambiente
         self._pasta = pasta
@@ -210,6 +222,8 @@ class ClienteMcp:
 
     def ferramenta(self, nome: str, argumentos: dict[str, Any], limite_s: float) -> str:
         """Chama uma ferramenta permitida e devolve o texto da resposta (só para a memória)."""
+        if self._da_rotina(nome, argumentos):
+            return self._executar(nome, argumentos, limite_s)
         if nome in PROIBIDAS or nome not in PERMITIDAS:
             raise ValueError("ferramenta não permitida")
         if not set(argumentos) <= PERMITIDAS[nome]:
@@ -218,6 +232,20 @@ class ClienteMcp:
             raise ValueError("só listar ou abrir aba nova")
         if nome == "browser_tabs" and argumentos.get("action") == "list" and "url" in argumentos:
             raise ValueError("argumento não permitido")
+        return self._executar(nome, argumentos, limite_s)
+
+    def _da_rotina(self, nome: str, argumentos: dict[str, Any]) -> bool:
+        """Chamadas extras da rotina de sessão única, com a forma exata conferida."""
+        if not self._urls_da_rotina:
+            return False
+        if nome == "browser_navigate":
+            return set(argumentos) == {"url"} and argumentos["url"] in self._urls_da_rotina
+        return (
+            nome == "browser_tabs" and set(argumentos) == {"action", "index"}
+            and argumentos["action"] in ACOES_ABAS_ROTINA and type(argumentos["index"]) is int and argumentos["index"] >= 0
+        )
+
+    def _executar(self, nome: str, argumentos: dict[str, Any], limite_s: float) -> str:
         resultado = self._pedir("tools/call", {"name": nome, "arguments": argumentos}, limite_s)
         if not isinstance(resultado, dict):
             raise ErroMcp("resposta inválida do Playwright MCP")

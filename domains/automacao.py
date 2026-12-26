@@ -21,7 +21,7 @@ from collections.abc import Callable
 from typing import Any
 
 from domains import login as login_tjpr
-from domains import projudi
+from domains import mcp, projudi, unica
 
 log = logging.getLogger("painel.automacao")
 
@@ -42,7 +42,12 @@ class Automacao:
         observar_disponivel: Callable[[], bool] | None = None,
         executor: Any = None,
         em_fundo: Callable[[Callable[[], None]], None] = _em_fundo,
+        criar_unica: Callable[..., Any] | None = None,
     ):
+        # Rotina de sessão única (`domains/unica.py`); sem peça indicada, precisa do Node.
+        self._criar_unica = criar_unica
+        self._unica: Any = None
+        self._abertura = "parada"  # parada, conectando ou aberta
         # Sem peça indicada, usa a real, procurada só na hora do uso (os testes trocam no módulo).
         self._observar_padrao = observar is None
         self._observar = observar or (
@@ -64,7 +69,7 @@ class Automacao:
 
     def estado(self) -> dict[str, str]:
         with self._trava:
-            return {"login": self._login, "projudi": self._projudi, "projudi_mensagem": self._mensagem}
+            return {"login": self._login, "projudi": self._projudi, "projudi_mensagem": self._mensagem, "abertura": self._abertura}
 
     def geracao_rotina(self) -> int:
         with self._trava:
@@ -80,11 +85,73 @@ class Automacao:
             projudi_antigo, self._cancelar_projudi = self._cancelar_projudi, None
             self._projudi = "parado"
             self._mensagem = ""
+            unica_antiga, self._unica = self._unica, None
+            self._abertura = "parada"
         # Fora da trava: encerrar processos pode levar um instante.
         if login_antigo is not None:
             login_antigo.set()
         if projudi_antigo is not None:
             projudi_antigo.cancelar()
+        if unica_antiga is not None:
+            unica_antiga.cancelar()
+
+    # --- rotina de sessão única ---
+
+    def unica_disponivel(self) -> bool:
+        if self._criar_unica is not None:
+            return True
+        try:
+            return mcp.localizar_node() is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def preparar_unica(self) -> None:
+        """Marca "conectando" antes de a janela abrir (a aba de espera consulta este estado)."""
+        with self._trava:
+            self._abertura = "conectando"
+
+    def desistir_unica(self) -> None:
+        """A sessão não abriu a Intranet: o painel segue pela abertura normal."""
+        with self._trava:
+            antiga, self._unica = self._unica, None
+            self._abertura = "parada"
+            self._login = "parado"
+            self._projudi, self._mensagem = "parado", ""
+        if antiga is not None:
+            antiga.cancelar()
+
+    def iniciar_unica(self, cfg: unica.Config) -> Any:
+        """Começa a sessão numa thread e a devolve. Sessão antiga não muda mais o estado."""
+        sessao: Any = None
+
+        def publicar(campo: str, valor: Any) -> None:
+            with self._trava:
+                if sessao is None or self._unica is not sessao:
+                    return
+                if campo == "abertura":
+                    self._abertura = valor
+                elif campo == "login":
+                    self._login = valor
+                elif campo == "projudi":
+                    ok = valor.estado == "concluida"
+                    self._projudi, self._mensagem = ("concluida", "") if ok else ("falhou", valor.mensagem)
+
+        sessao = (self._criar_unica or unica.SessaoUnica)(cfg, publicar)
+        with self._trava:
+            self._unica = sessao
+            self._login = "esperando"
+        self._em_fundo(sessao.rodar)
+        return sessao
+
+    def sessao_unica(self) -> Any:
+        with self._trava:
+            sessao = self._unica
+        return sessao if sessao is not None and sessao.ativa() else None
+
+    def projudi_da_unica(self) -> None:
+        """O Projudi passa a "andamento" antes de a sessão começar os passos dele."""
+        with self._trava:
+            self._projudi, self._mensagem = "andamento", ""
 
     # --- login ---
 

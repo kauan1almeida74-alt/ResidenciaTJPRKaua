@@ -69,7 +69,7 @@ export type Evento =
   | { tipo: "loginConfirmado"; hora: string }
   | { tipo: "loginEsgotado"; hora: string }
   | { tipo: "semDeteccao"; hora: string }
-  | { tipo: "abertas"; hora: string; abertas: Item[]; monitores: 1 | 2; agora?: number; projudiAutomatico?: boolean; tetoProjudiS?: number }
+  | { tipo: "abertas"; hora: string; abertas: Item[]; monitores: 1 | 2; agora?: number; projudiAutomatico?: boolean; tetoProjudiS?: number; unica?: boolean; pendencias?: Record<string, string> }
   | { tipo: "projudi"; hora: string; resultado: "concluida" | "falhou"; mensagem?: string }
   | { tipo: "falhou"; hora: string; mensagem: string }
   | { tipo: "cancelar"; hora: string }
@@ -126,6 +126,15 @@ function notaAberta(id: string, tela: Tela, monitores: 1 | 2): string {
   const base = telaEfetiva(tela, monitores) === "principal" ? "Aberta na tela principal" : "Aberta na tela secundária";
   const extra = notaExtra(id);
   return extra ? `${base} · ${extra}` : base;
+}
+
+/** Nota da etapa aberta na janela única da rotina (grupo "Gabinete"). */
+function notaUnica(id: string, pendencia?: string): string {
+  const base = 'Aberta no grupo "Gabinete"';
+  if (pendencia === "login") return `${base} · Faça o login nessa aba.`;
+  if (pendencia === "mes") return `${base} · Escolha a aba do mês mais recente.`;
+  if (id === ID_ETAPA_PROJUDI) return `${base} · ${notaExtra(id)}`;
+  return id === "planilha-gabinete" ? `${base}, na aba do mês mais recente` : base;
 }
 
 function indiceLogin(p: Painel): number {
@@ -283,7 +292,7 @@ export function reduzir(p: Painel, evento: Evento): Painel {
         const achada = evento.abertas.find((a) => a.id === etapa.id);
         if (achada) {
           estados[i] = "concluida";
-          notas[i] = notaAberta(etapa.id, achada.tela, evento.monitores);
+          notas[i] = evento.unica ? notaUnica(etapa.id, evento.pendencias?.[etapa.id]) : notaAberta(etapa.id, achada.tela, evento.monitores);
         } else {
           estados[i] = "falhou";
           notas[i] = NOTA_NAO_ABERTA;
