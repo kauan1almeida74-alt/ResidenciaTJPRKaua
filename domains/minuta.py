@@ -331,7 +331,7 @@ def _filhos(no: ElementTree.Element, alvo: str):
 _DESENHO_SIMPLES = frozenset((
     "inline", "extent", "effectExtent", "docPr", "cNvGraphicFramePr", "graphicFrameLocks", "graphic", "graphicData",
     "pic", "nvPicPr", "cNvPr", "cNvPicPr", "picLocks", "blipFill", "blip", "srcRect", "stretch", "fillRect",
-    "spPr", "xfrm", "off", "ext", "prstGeom", "avLst", "noFill",
+    "spPr", "xfrm", "off", "ext", "prstGeom", "avLst", "noFill", "hlinkClick",
 ))
 
 
@@ -347,10 +347,32 @@ def _segmentos_jpg(dados: bytes):
 
 
 def _sem_exif(dados: bytes) -> bytes:
-    """Tira os dados da câmera (local, aparelho, miniatura). Os pontos da imagem não mudam."""
-    for _, inicio, fim in reversed([s for s in _segmentos_jpg(dados) if s[0] == 0xE1]):
+    """Tira comentário e dados da câmera (local, aparelho, miniatura). Os pontos da imagem não mudam."""
+    fora = {0xFE, *range(0xE0, 0xF0)} - {0xE0, 0xE2, 0xEE}  # ficam: JFIF, perfil de cor e Adobe
+    for _, inicio, fim in reversed([s for s in _segmentos_jpg(dados) if s[0] in fora]):
         dados = dados[:inicio] + dados[fim:]
     return dados
+
+
+def _girada_pela_camera(dados: bytes) -> bool:
+    """Foto que só aparece em pé por causa da marca de orientação, perdida em `_sem_exif`."""
+    for tipo, inicio, fim in _segmentos_jpg(dados):
+        exif = dados[inicio + 4 : fim]
+        if tipo != 0xE1 or exif[:6] != b"Exif\0\0":
+            continue
+        tiff = exif[6:]
+        ordem = {b"II": "<", b"MM": ">"}.get(tiff[:2])
+        try:
+            if ordem is None:
+                return True
+            lugar = struct.unpack_from(ordem + "I", tiff, 4)[0]
+            for k in range(struct.unpack_from(ordem + "H", tiff, lugar)[0]):
+                marca, _, _, valor = struct.unpack_from(ordem + "HHIH", tiff, lugar + 2 + 12 * k)
+                if marca == 0x0112:
+                    return valor != 1
+        except struct.error:
+            return True
+    return False
 
 
 def _formato(dados: bytes) -> tuple[str, int, int]:
@@ -408,6 +430,8 @@ class _Midia:
         extensao, largura, altura = _formato(dados)
         if not largura or not altura:
             return Figura(motivo="está em formato que o Projudi pode não aceitar")
+        if extensao == "jpg" and _girada_pela_camera(dados):
+            return Figura(motivo="é foto girada pela câmera")
         try:
             na_pagina = int(no_de["extent"].get("cx", "")) / int(no_de["extent"].get("cy", ""))
         except (KeyError, ValueError, ZeroDivisionError):
@@ -418,9 +442,12 @@ class _Midia:
 
 
 def _sem_extensoes(no: ElementTree.Element):
+    """O desenho, sem o que não aparece: extensões, borda "sem linha" e lista de efeitos vazia."""
     yield no
     for filho in no:
-        if filho.tag != _A + "extLst":
+        sem_borda = filho.tag == _A + "ln" and filho.find(_A + "noFill") is not None
+        sem_efeito = filho.tag == _A + "effectLst" and len(filho) == 0
+        if filho.tag != _A + "extLst" and not sem_borda and not sem_efeito:
             yield from _sem_extensoes(filho)
 
 
@@ -521,7 +548,11 @@ def ler_docx(caminho: Path) -> list[Paragrafo]:
     if corpo is None:
         raise MinutaInvalida("O arquivo não é um documento do Word.")
     _recusar_o_que_mudaria_o_texto(corpo)
-    return [_paragrafo(no, estilos, numeracao, midia) for no in _filhos(corpo, "p")]
+    paragrafos = [_paragrafo(no, estilos, numeracao, midia) for no in _filhos(corpo, "p")]
+    if not any(f.solta for p in paragrafos for f in p.figuras):
+        return paragrafos
+    coberta = Figura(motivo="pode ter forma ou tarja por cima", solta=True)
+    return [replace(p, figuras=tuple(f if f.motivo else coberta for f in p.figuras)) for p in paragrafos]
 
 
 # --- partes do voto ---
@@ -675,6 +706,8 @@ def _conferir_imagens(voto: Voto | Decisao, achadas: list[ImagemNoEditor]) -> li
     if sum(x.cabecalho for x in achadas) > 1:
         return [Diferenca("imagens (há mais que o brasão no cabeçalho)", 1, "", "")]
     achadas = [x for x in achadas if not x.cabecalho]
+    if achadas and any(f.solta for parte in voto.partes().values() for p in parte for f in p.figuras):
+        return []  # o usuário pode ter juntado imagem e tarja numa só: quem confere é ele, na prévia
     if len(achadas) != voto.imagens:
         return [Diferenca("imagens (quantidade)", 1, str(voto.imagens), str(len(achadas)))]
     diferencas, i = [], 0

@@ -48,12 +48,10 @@ def _preparar(minuta: Path, processo: str, tipo: str, relator: str, pasta: Path)
     print(f"imagens: {voto.imagens}")
     if any(p.imagens for p in voto.antes + voto.depois):
         print("PERGUNTE: há imagem fora do texto que será colado.")
-    solta = any(f.solta for f in figuras) or any(f.solta for p in voto.antes + voto.depois for f in p.figuras)
     vistas: dict[tuple[int, int], int] = {}
     for n, figura in enumerate(figuras, 1):
-        motivo = figura.motivo or ("pode ter forma ou tarja por cima" if solta else "")
-        if motivo:
-            print(f"PERGUNTE: a imagem {n} {motivo}; o usuário precisa inserir à mão.")
+        if figura.motivo:
+            print(f"PERGUNTE: a imagem {n} {figura.motivo}; o usuário precisa inserir à mão.")
             continue
         tamanho = (figura.largura, figura.altura)
         if tamanho in vistas:
@@ -91,7 +89,12 @@ def _conferir(minuta: Path, texto: Path, processo: str, tipo: str, imagens: Path
     figuras = imagens.read_text(encoding="utf-8-sig")
     texto.unlink()  # cada conferência exige capturas novas
     imagens.unlink()
-    diferencas = v.comparar(_ler(minuta, processo, tipo, relator), conteudo, processo, v.ler_imagens(figuras), relator, vazio)
+    lida = _ler(minuta, processo, tipo, relator)
+    diferencas = v.comparar(lida, conteudo, processo, v.ler_imagens(figuras), relator, vazio)
+    if not diferencas and any(f.motivo for parte in lida.partes().values() for p in parte for f in p.figuras):
+        print("TEXTO IGUAL, IMAGEM SEM CONFERÊNCIA: há imagem inserida à mão.")
+        print("PERGUNTE: peça ao usuário para conferir cada imagem na prévia, inclusive tarja e corte.")
+        return 0
     if not diferencas:
         print("IGUAL: texto, processo, assinatura e quantidade, lugar e tamanho das imagens conferem. O conteúdo das imagens, veja na prévia.")
         return 0

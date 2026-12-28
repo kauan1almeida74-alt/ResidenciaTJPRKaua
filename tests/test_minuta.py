@@ -524,6 +524,35 @@ def test_imagem_simples_do_word_e_aceita(tmp_path):
     assert not d.corpo[1].figuras[0].motivo
 
 
+@pytest.mark.parametrize(("borda", "aceita"), [
+    ('<a:ln w="9525"><a:noFill/><a:miter/><a:headEnd/><a:tailEnd/></a:ln><a:effectLst/>', True),  # colada
+    ("<a:ln><a:solidFill/></a:ln>", False),
+    ("<a:effectLst><a:glow/></a:effectLst>", False),
+])
+def test_borda_e_efeito(tmp_path, borda, aceita):
+    extra = desenho("r1").replace("</spPr>", f"{borda}</spPr>").replace("<wp:docPr />", '<wp:docPr><a:hlinkClick r:id="r5"/></wp:docPr>')
+    d = com_imagens(tmp_path, p("1. Veja:"), p(extra=extra), midia=P)
+    assert (not d.corpo[1].figuras[0].motivo) == aceita
+
+
+@pytest.mark.parametrize(("orientacao", "aceita"), [(1, True), (3, False), (6, False)])
+def test_foto_girada_pela_camera(tmp_path, orientacao, aceita):
+    tiff = b"II*\0" + struct.pack("<IH", 8, 1) + struct.pack("<HHIHH", 0x0112, 3, 1, orientacao, 0)
+    exif = b"Exif\0\0" + tiff
+    foto = b"\xff\xd8\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + jpg(800, 400)[2:]
+    figura = com_imagens(tmp_path, p("1. Veja:"), p(extra=desenho("r1")), midia={"r1": foto}).corpo[1].figuras[0]
+    assert (figura.dados == jpg(800, 400)) == aceita and bool(figura.motivo) != aceita
+
+
+def test_com_tarja_o_texto_e_conferido_e_as_imagens_ficam_com_o_usuario(tmp_path):
+    d = com_imagens(tmp_path, p("1. Veja:"), p(extra=desenho("r1")), p(extra="<w:pict/>"), p("2. Fim."), midia=P)
+    certo = editor(d).replace(v.IMAGEM, "")
+    uma_so = [v.ImagemNoEditor("", "", 600, 310, (1240, 640))]
+    assert comparar(d, certo, uma_so) == []
+    assert [x.parte for x in comparar(d, certo.replace("Fim", "im"), uma_so)] == ["texto"]
+    assert all(f.motivo and not f.dados for x in d.corpo for f in x.figuras)
+
+
 def test_tira_os_dados_da_camera(tmp_path):
     exif = b"\xff\xe1\x00\x0aExif-GPS"
     com = jpg(800, 400)[:2] + exif + jpg(800, 400)[2:]
