@@ -332,6 +332,7 @@ def test_numeracao_automatica_simples_vira_texto(tmp_path):
     d = despacho(tmp_path, p("Primeiro item.", NUM), p(), p("Segundo item.", NUM), numeracao=lista())
     assert [x.texto for x in d.corpo] == ["1. Primeiro item.", "2. Segundo item."]
     assert '<p data-papel="texto"><strong>1.</strong> Primeiro item.</p>' in v.para_html(d.corpo)
+    assert "\n" not in v.para_html(d.corpo)  # a quebra virava parágrafo vazio ao colar
 
 
 @pytest.mark.parametrize(("itens", "numeracao"), [
