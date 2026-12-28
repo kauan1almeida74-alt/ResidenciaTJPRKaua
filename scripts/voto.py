@@ -1,7 +1,7 @@
 """Prepara a minuta do voto e confere o que ficou no Projudi. Só lê e grava em `saidas/` (fora do Git).
 
     .venv\\Scripts\\python.exe scripts/voto.py preparar saidas/voto/minuta.docx --processo <número curto>
-    .venv\\Scripts\\python.exe scripts/voto.py conferir saidas/voto/minuta.docx saidas/voto/projudi.txt --processo <número curto> --imagens 0
+    .venv\\Scripts\\python.exe scripts/voto.py conferir saidas/voto/minuta.docx saidas/voto/projudi.txt --processo <número curto> --imagens 0 --relator "<nome sem o cargo>"
     .venv\\Scripts\\python.exe scripts/voto.py numero <curto> <completo>
     .venv\\Scripts\\python.exe scripts/voto.py limpar
 
@@ -55,10 +55,10 @@ def _em_volta(a: str, b: str, margem: int) -> tuple[str, str]:
     return a[max(0, i - margem) : i + margem], b[max(0, i - margem) : i + margem]
 
 
-def _conferir(minuta: Path, texto: Path, processo: str, imagens: int, pasta: Path) -> int:
+def _conferir(minuta: Path, texto: Path, processo: str, imagens: int, relator: str, pasta: Path) -> int:
     conteudo = texto.read_text(encoding="utf-8-sig")
     texto.unlink()  # cada conferência exige uma captura nova
-    diferencas = v.comparar(_ler(minuta, processo), conteudo, processo, imagens)
+    diferencas = v.comparar(_ler(minuta, processo), conteudo, processo, imagens, relator)
     if not diferencas:
         print("IGUAL: texto, processo, assinatura e quantidade de imagens conferem com a minuta.")
         return 0
@@ -94,6 +94,7 @@ def main(argumentos: list[str] | None = None, pasta: Path = PASTA) -> int:
     conferir.add_argument("minuta", type=Path)
     conferir.add_argument("texto", type=Path)
     conferir.add_argument("--imagens", type=int, required=True)
+    conferir.add_argument("--relator", required=True, help="nome da assinatura, sem o cargo")
     for acao in (preparar, conferir):
         acao.add_argument("--processo", required=True)
     numero = acoes.add_parser("numero")
@@ -105,7 +106,7 @@ def main(argumentos: list[str] | None = None, pasta: Path = PASTA) -> int:
         if a.acao == "preparar":
             return _preparar(a.minuta, a.processo, pasta)
         if a.acao == "conferir":
-            return _conferir(a.minuta, a.texto, a.processo, a.imagens, pasta)
+            return _conferir(a.minuta, a.texto, a.processo, a.imagens, a.relator, pasta)
         if a.acao == "limpar":
             return _limpar(pasta)
         certo = v.mesmo_processo(a.curto, a.completo)

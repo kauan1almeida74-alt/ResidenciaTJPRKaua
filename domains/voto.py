@@ -412,13 +412,14 @@ class Diferenca:
 _RESERVADO = re.compile(r"XXX RESERVADO SISTEMA - [A-Z ]+ XXX")
 
 
-def _sobra_no_fim(depois: tuple[Paragrafo, ...]) -> bool:
+def _sobra_no_fim(depois: tuple[Paragrafo, ...], relator: str) -> bool:
     """Depois do último marcador só cabem as linhas do sistema e a assinatura (nome e cargo)."""
     livres = [t for t in (_sem_acento(p.texto) for p in depois) if not _RESERVADO.fullmatch(t)]
-    return not (len(livres) == 2 and re.fullmatch(r"[A-Z. ]{5,60}", livres[0]) and livres[1] in ("DESEMBARGADORA", "DESEMBARGADOR"))
+    nome = _sem_acento(relator)
+    return not nome or livres not in ([nome, "DESEMBARGADORA"], [nome, "DESEMBARGADOR"])
 
 
-def comparar(voto: Voto, texto_do_projudi: str, processo: str, imagens: int) -> list[Diferenca]:
+def comparar(voto: Voto, texto_do_projudi: str, processo: str, imagens: int, relator: str) -> list[Diferenca]:
     """Compara linha a linha. Só ignora linhas vazias, espaços repetidos e caracteres invisíveis.
 
     Confere também o número do processo no cabeçalho, o que vem depois do último marcador e a
@@ -438,7 +439,7 @@ def comparar(voto: Voto, texto_do_projudi: str, processo: str, imagens: int) -> 
             if a != b:
                 diferencas.append(Diferenca(nome, i + 1, a, b))
                 break
-    if _sobra_no_fim(projudi.depois):
+    if _sobra_no_fim(projudi.depois, relator):
         diferencas.append(Diferenca("fim (assinatura ou texto a mais)", 1, "", ""))
     if imagens != voto.imagens:
         diferencas.append(Diferenca("imagens", 1, str(voto.imagens), str(imagens)))
@@ -474,7 +475,7 @@ _RESULTADOS = (
     (re.compile(rf"{_RECURSO} provid[oa]"), (237, "Provimento")),
     (re.compile(rf"{_ED} (?:parcialmente acolhidos|acolhidos em parte)"), (871, "Acolhimento em parte de Embargos de Declaração")),
 )
-_FALA_DE_RESULTADO = re.compile(r"\b(?:des)?(?:provid[oa]s?|acolhid[oa]s?|conhecid[oa]s?)\b|\b(?:rejeitad|prejudicad)[oa]s?\b")
+_FALA_DE_RESULTADO = re.compile(r"\b(?:des)?(?:provid[oa]s?|acolhid[oa]s?|conhecid[oa]s?)\b|\b(?:rejeitad|prejudicad|improvid)[oa]s?\b|\b(?:des|im)?provimento\b")
 
 
 def sugerir_movimento(voto: Voto) -> tuple[int, str] | None:

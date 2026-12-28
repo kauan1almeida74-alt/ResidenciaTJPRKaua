@@ -53,7 +53,7 @@ Dados em `config/acessos.local.json`: links das etapas `planilha-gabinete`, `sha
 2. Ache o processo e confira com `scripts/voto.py numero "<coluna C>" "<número do Projudi>"`. Confira também o tipo (Ag, ED, Ap).
 3. Clique no número completo (abre outra aba) e em "Pré-Analisar Conclusão: (...)".
 4. Marque "Julgamento Colegiado" e deixe "Incluir na Sessão Virtual" como o Projudi trouxer.
-5. Clique em "Editar". Se já houver texto entre os marcadores ou texto a mais depois de "FIM FUNDAMENTACAO", pare e pergunte se pode substituir.
+5. Clique em "Editar". Se já houver texto entre os marcadores, ou texto a mais antes de "INICIO EMENTA" ou depois de "FIM FUNDAMENTACAO", pare e pergunte se pode substituir.
 
 ## 5. Preencher o editor
 
@@ -73,7 +73,7 @@ Cole do arquivo, nunca digitando nem reescrevendo o texto. Para cada parte:
 ## 6. Conferir
 
 1. Capture o texto do editor em `saidas/voto/projudi.txt` com `browser_evaluate` no corpo do editor (`(e) => e.innerText`, `format: "string"`, com `filename`), sem trazer o texto para a conversa. Conte à parte as imagens inseridas, sem o brasão do cabeçalho.
-2. Rode `scripts/voto.py conferir saidas/voto/minuta.docx saidas/voto/projudi.txt --processo "<coluna C>" --imagens <quantas>`. Só siga com "IGUAL". O script apaga a captura: cada conferência exige uma nova.
+2. Rode `scripts/voto.py conferir saidas/voto/minuta.docx saidas/voto/projudi.txt --processo "<coluna C>" --imagens <quantas> --relator "<nome no campo Relator, sem o cargo>"`. Só siga com "IGUAL". O script apaga a captura: cada conferência exige uma nova.
 3. "Salvar e Fechar". Abra "Editar" de novo, tire as linhas em branco que o Projudi acrescenta (entre a ementa e "INICIO RELATORIO" e antes de "FIM RELATORIO" e "FIM FUNDAMENTACAO"), confira de novo e "Salvar e Fechar".
 4. Abra "Editar" mais uma vez, capture e confira o que ficou gravado, e saia por "Fechar", sem salvar. Essa é a conferência que vale.
 5. Clique em "Visualizar" e confira a prévia: cabeçalho, ementa em negrito e recuada, citações em itálico e recuadas, imagens no lugar certo e assinatura. Feche só a aba da prévia.

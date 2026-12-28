@@ -65,7 +65,7 @@ def texto_projudi(voto):
 
 
 def comparar(voto, texto, imagens=0):
-    return v.comparar(voto, texto, CURTO, imagens)
+    return v.comparar(voto, texto, CURTO, imagens, "Fulana F. Tal")
 
 
 def test_separa_partes_e_citacao(tmp_path):
@@ -155,6 +155,7 @@ def test_projudi_com_outro_processo_ou_texto_a_mais(tmp_path):
     assert [d.parte[:9] for d in comparar(voto, certo.replace("0001234", "0009999"))] == ["cabeçalho"]
     assert [d.parte[:3] for d in comparar(voto, certo + "\nSobra do voto antigo.")] == ["fim"]
     assert [d.parte[:3] for d in comparar(voto, certo.replace("Fulana F. Tal\n", ""))] == ["fim"]
+    assert [d.parte[:3] for d in comparar(voto, certo.replace("Fulana F. Tal", "Nego provimento ao recurso."))] == ["fim"]
 
 
 @pytest.mark.parametrize("ruim", [
@@ -225,9 +226,12 @@ def test_sugestao_de_movimento(tmp_path, linha, codigo):
     assert (sugestao[0] if sugestao else None) == codigo
 
 
-def test_dois_resultados_em_linhas_diferentes(tmp_path):
-    corpo = corpo_padrao(resultado="Apelação provida.")
-    corpo.insert(4, p("Apelação desprovida.", CITACAO))
+@pytest.mark.parametrize("anterior", [
+    "Apelação desprovida.", "Nega-se provimento ao recurso do réu.", "Recurso do réu improvido.", "Dá-se parcial provimento.",
+])
+def test_dois_resultados_em_linhas_diferentes(tmp_path, anterior):
+    corpo = corpo_padrao(resultado=anterior)
+    corpo.insert(4, p("Recurso provido.", CITACAO))
     assert v.sugerir_movimento(ler(tmp_path, corpo)) is None
 
 
@@ -241,7 +245,7 @@ def test_linha_de_comando(tmp_path, capsys):
     assert {a.stem for a in pasta.glob("*.html")} == {"ementa", "vistos", "relatorio", "fundamentacao"}
     assert "MATÉRIA FICTÍCIA" in html.unescape((pasta / "ementa.html").read_text(encoding="ascii"))
     texto = pasta / "projudi.txt"
-    conferir = ["conferir", str(minuta), str(texto), *alvo, "--imagens", "0"]
+    conferir = ["conferir", str(minuta), str(texto), *alvo, "--imagens", "0", "--relator", "Fulana F. Tal"]
     certo = texto_projudi(v.dividir(v.ler_docx(minuta)))
     texto.write_text(certo, encoding="utf-8")
     assert script.main(conferir, pasta) == 0
