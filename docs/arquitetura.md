@@ -19,7 +19,7 @@
 | `domains/snapshot.py` | Lê a resposta do `browser_snapshot` (árvore, refs, links, iframes). |
 | `domains/projudi.py` | Passos do Projudi: órgão julgador, "Despacho Inicial", filtro do localizador e ordem por "Recebimento". |
 | `domains/automacao.py` | Estado e threads da observação do login e da automação do Projudi. |
-| `domains/minuta.py` e `scripts/minuta.py` | Leem a minuta (voto, monocrática ou despacho, em .docx), separam as partes, sugerem o tipo de movimento e comparam o texto com o do Projudi. Não abrem navegador; quem usa é a skill `insercao-minutas-projudi`. |
+| `domains/minuta.py` e `scripts/minuta.py` | Leem a minuta (voto, monocrática ou despacho, em .docx), separam as partes, extraem as imagens, sugerem o tipo de movimento e comparam o texto com o do Projudi. Não abrem navegador; quem usa é a skill `insercao-minutas-projudi`. |
 | `routers/` | Rotas `/api/saude`, `/api/etapas`, `/api/sessao`, `/api/rotina/abrir`, `/api/rotina/estado` e `/api/avisar`. |
 | `iniciar-painel.cmd` e `scripts/iniciar_painel.py` | Sobem o painel: param se a porta 8780 já estiver em uso, recompilam o front-end quando algum fonte é mais novo que `frontend/dist/index.html` e só abrem o navegador depois que `/api/saude` responde. |
 | `tests/` | Testes pytest com `tests/fixtures/acessos.ficticio.json` (dados fictícios). |
