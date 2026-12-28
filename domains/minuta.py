@@ -1,11 +1,12 @@
-"""Voto (Julgamento Colegiado): lê a minuta em .docx, separa as partes e confere com o Projudi.
+"""Minuta (voto, decisão monocrática e despacho): lê o .docx, separa as partes e confere com o Projudi.
 
 Só leitura e texto: não abre navegador, não clica e não acessa a rede. Quem mexe no Projudi é a
-skill `inserir-voto-projudi`, com as travas dela.
+skill `insercao-minutas-projudi`, com as travas dela.
 
 Na dúvida, falha: só passa o que está na lista de permitidos. Marcador fora do lugar, alteração
-controlada pendente, tabela, nota, texto riscado ou oculto, numeração automática ou qualquer
-elemento desconhecido param a leitura, porque o texto colado sairia diferente do voto aprovado.
+controlada pendente, tabela, nota, texto riscado ou oculto, numeração automática que não seja
+"1.", "2.", "3." ou qualquer elemento desconhecido param a leitura, porque o texto colado sairia
+diferente da minuta aprovada.
 
 LGPD: nada aqui grava log. As mensagens de erro não trazem conteúdo da minuta.
 """
@@ -100,6 +101,28 @@ class Voto:
         return sum(p.imagens for parte in self.partes().values() for p in parte)
 
 
+@dataclass(frozen=True)
+class Decisao:
+    """Decisão monocrática ou despacho: um texto só, do item "1." até antes da assinatura."""
+
+    corpo: tuple[Paragrafo, ...]
+    antes: tuple[Paragrafo, ...] = ()  # título com o número do processo: não é colado
+    depois: tuple[Paragrafo, ...] = ()  # data e assinatura: o Projudi já traz as dele
+
+    def partes(self) -> dict[str, tuple[Paragrafo, ...]]:
+        return {"texto": self.corpo}
+
+    @property
+    def imagens(self) -> int:
+        return sum(p.imagens for p in self.corpo)
+
+    @property
+    def tem_data(self) -> bool:
+        """A parte retirada do fim tem a linha da data (ou "assinado digitalmente")."""
+        fim = [_sem_acento(p.texto) for p in self.depois]
+        return any(_ASSINADO.fullmatch(t) or _DATA.fullmatch(t) for t in fim)
+
+
 def limpar(texto: str) -> str:
     """Tira caracteres invisíveis e junta espaços. Não mexe em letra, acento nem pontuação."""
     return " ".join(_INVISIVEIS.sub("", unicodedata.normalize("NFC", texto)).split())
@@ -190,17 +213,48 @@ class _Estilos:
                 return valor
         return 0
 
-    def numerado(self, ident: str | None) -> bool:
-        for no in self.cadeia(ident):
-            num = no.find(f"{_W}pPr/{_W}numPr")
-            if num is not None:
-                return _num_ativo(num)
-        return False
+    def numeracao(self, ident: str | None) -> ElementTree.Element | None:
+        nos = (no.find(f"{_W}pPr/{_W}numPr") for no in self.cadeia(ident))
+        return next((num for num in nos if num is not None), None)
 
 
-def _num_ativo(num: ElementTree.Element) -> bool:
-    ident = num.find(_W + "numId")
-    return ident is None or ident.get(_W + "val") != "0"
+class _Numeracao:
+    """Numeração automática. Só aceita uma lista simples: "1.", "2.", "3."; o resto para a leitura."""
+
+    def __init__(self, raiz: ElementTree.Element | None):
+        self._raiz = raiz
+        self._lista: str | None = None
+        self._proximo = 0
+        self._negrito: bool | None = None
+
+    def rotulo(self, num: ElementTree.Element) -> tuple[str, bool | None]:
+        """Número deste parágrafo e se a lista o põe em negrito (None = vale o do parágrafo)."""
+        lista = _valor(num, "numId")
+        if lista is None or (_valor(num, "ilvl") or "0") != "0" or self._lista not in (None, lista):
+            raise MinutaInvalida(_NUMERACAO)
+        if self._lista is None:
+            self._abrir(lista)
+        numero = self._proximo
+        self._proximo += 1
+        return f"{numero}.", self._negrito
+
+    def _abrir(self, lista: str) -> None:
+        def achar(pai: ElementTree.Element | None, nome: str, atributo: str, valor: str | None):
+            nos = pai.findall(_W + nome) if pai is not None else []
+            return next((no for no in nos if no.get(_W + atributo) == valor), None)
+
+        instancia = achar(self._raiz, "num", "numId", lista)
+        if instancia is None or instancia.find(_W + "lvlOverride") is not None:
+            raise MinutaInvalida(_NUMERACAO)
+        nivel = achar(achar(self._raiz, "abstractNum", "abstractNumId", _valor(instancia, "abstractNumId")), "lvl", "ilvl", "0")
+        inicio = _valor(nivel, "start") or ""
+        if _valor(nivel, "numFmt") != "decimal" or _valor(nivel, "lvlText") != "%1." or not inicio.isdecimal():
+            raise MinutaInvalida(_NUMERACAO)
+        self._lista, self._proximo = lista, int(inicio)
+        self._negrito = _ligado(nivel.find(_W + "rPr"), "b")
+
+
+_NUMERACAO = "A minuta tem numeração automática do Word que não sei copiar. Digite os números como texto."
 
 
 def _valor(props: ElementTree.Element | None, nome: str) -> str | None:
@@ -277,7 +331,7 @@ def _texto_do_trecho(no: ElementTree.Element) -> str:
     return "".join(partes)
 
 
-def _paragrafo(no: ElementTree.Element, estilos: _Estilos) -> Paragrafo:
+def _paragrafo(no: ElementTree.Element, estilos: _Estilos, numeracao: _Numeracao) -> Paragrafo:
     props = no.find(_W + "pPr")
     estilo = _valor(props, "pStyle") or estilos.padrao
     trechos: list[Trecho] = []
@@ -318,10 +372,16 @@ def _paragrafo(no: ElementTree.Element, estilos: _Estilos) -> Paragrafo:
         else:
             trechos.append(novo)
     num = props.find(_W + "numPr") if props is not None else None
-    numerado = _num_ativo(num) if num is not None else estilos.numerado(estilo)
-    if numerado and any(t.texto.strip() for t in trechos):
-        raise MinutaInvalida("A minuta tem numeração automática do Word, que se perde ao colar. Digite o número como texto.")
-    recuo = estilos.medida(props, estilo, "left", "start") - estilos.medida(props, estilo, "hanging")
+    num = num if num is not None else estilos.numeracao(estilo)
+    numerado = num is not None and _valor(num, "numId") != "0"
+    if numerado:
+        if not any(t.texto.strip() for t in trechos):
+            raise MinutaInvalida("A minuta tem uma linha vazia com número automático. Apague essa linha no Word.")
+        rotulo, negrito = numeracao.rotulo(num)
+        if negrito is None:
+            negrito = _ligado(props.find(_W + "rPr") if props is not None else None, "b")
+        trechos[:0] = [Trecho(rotulo, negrito=estilos.ligado("b", estilo) if negrito is None else negrito), Trecho(" ")]
+    recuo = 0 if numerado else estilos.medida(props, estilo, "left", "start") - estilos.medida(props, estilo, "hanging")
     comentario = next(no.iter(_W + "commentReference"), None) is not None
     return Paragrafo(tuple(trechos), recuo, realce, comentario)
 
@@ -331,6 +391,7 @@ def ler_docx(caminho: Path) -> list[Paragrafo]:
         with zipfile.ZipFile(caminho) as pacote:
             documento = _xml(pacote, "word/document.xml")
             estilos = _Estilos(_xml(pacote, "word/styles.xml"))
+            numeracao = _Numeracao(_xml(pacote, "word/numbering.xml"))
     except (OSError, zipfile.BadZipFile, ElementTree.ParseError) as erro:
         raise MinutaInvalida("Não foi possível ler o arquivo Word.") from erro
     if documento is None:
@@ -339,7 +400,7 @@ def ler_docx(caminho: Path) -> list[Paragrafo]:
     if corpo is None:
         raise MinutaInvalida("O arquivo não é um documento do Word.")
     _recusar_o_que_mudaria_o_texto(corpo)
-    return [_paragrafo(no, estilos) for no in _filhos(corpo, "p")]
+    return [_paragrafo(no, estilos, numeracao) for no in _filhos(corpo, "p")]
 
 
 # --- partes do voto ---
@@ -377,6 +438,47 @@ def dividir(paragrafos: list[Paragrafo]) -> Voto:
     return voto
 
 
+_INICIO = re.compile(r"1\.(?!\d)")
+_DATA = re.compile(r"CURITIBA, \d{1,2}[ºO°]? DE [A-Z]+ DE \d{4}\.?")
+_CARGO = re.compile(r"DESEMBARGADORA?")
+_ASSINADO = re.compile(r"\(?(?:DOCUMENTO )?DATADO E ASSINADO (?:DIGITAL|ELETRONICA)MENTE\.?\)?\.?")
+_CARA_DE_ASSINATURA = re.compile(r"CURITIBA\b|\(?(?:DOCUMENTO )?(?:DATADO|ASSINADO)\b|(?:DESEMBARGADOR|RELATOR|JUIZ|MAGISTRAD)A?\b")
+_A_PREENCHER = "INSIRA O TEXTO AQUI"
+
+
+def separar_decisao(paragrafos: list[Paragrafo], relator: str) -> Decisao:
+    """Decisão monocrática ou despacho: do item "1." até antes da data e da assinatura.
+
+    O nome antes do cargo tem de ser o de `relator`; sobra de assinatura no texto para a leitura.
+    """
+    nome = _sem_acento(relator)
+    if not nome:
+        raise MinutaInvalida("Faltou o nome da assinatura.")
+    cheios = [p for p in paragrafos if not p.vazio]
+    textos = [_sem_acento(p.texto) for p in cheios]
+    if any("XXX" in t for t in textos):
+        raise MinutaInvalida("A minuta tem marcadores XXX: parece voto, não decisão monocrática nem despacho.")
+    inicio = next((i for i, t in enumerate(textos) if _INICIO.match(t)), None)
+    if inicio is None:
+        raise MinutaInvalida("Não achei o item \"1.\" da minuta.")
+    fim = len(textos)
+    if _ASSINADO.fullmatch(textos[fim - 1]):
+        fim -= 1
+    if _CARGO.fullmatch(textos[fim - 1]):
+        if textos[fim - 2] != nome:
+            raise MinutaInvalida("O nome na assinatura da minuta não é o informado.")
+        fim -= 2
+    while fim > inicio and (_ASSINADO.fullmatch(textos[fim - 1]) or _DATA.fullmatch(textos[fim - 1])):
+        fim -= 1
+    corpo = tuple(cheios[inicio:fim])
+    linhas = [_sem_acento(x) for p in corpo for x in p.linhas]
+    no_meio = any(r.fullmatch(x) for x in linhas for r in (_CARGO, _ASSINADO))
+    no_fim = any(_CARA_DE_ASSINATURA.match(x) or (nome in x and len(x) < len(nome) + 30) for x in linhas[-4:])
+    if not corpo or no_meio or no_fim:
+        raise MinutaInvalida("Sobrou data ou assinatura no texto da minuta. Confira o fim do arquivo.")
+    return Decisao(corpo, tuple(cheios[:inicio]), tuple(cheios[fim:]))
+
+
 def e_citacao(paragrafo: Paragrafo) -> bool:
     return paragrafo.recuo >= RECUO_CITACAO
 
@@ -387,11 +489,14 @@ def para_html(paragrafos: tuple[Paragrafo, ...], citacoes: bool = True) -> str:
     for p in paragrafos:
         corpo = ""
         for t in p.trechos:
-            pedaco = html.escape(t.texto, quote=False).replace("\n", "<br>")
+            miolo = t.texto.strip()
+            pedaco = html.escape(miolo, quote=False).replace("\n", "<br>")
             for ligado, tag in ((t.posicao, t.posicao), (t.sublinhado, "u"), (t.italico, "em"), (t.negrito, "strong")):
-                if ligado and t.texto.strip():
+                if ligado and miolo:
                     pedaco = f"<{tag}>{pedaco}</{tag}>"
-            corpo += pedaco
+            # Espaço das pontas fica fora do negrito: dentro dele, a prévia do Projudi mostrou "1.Texto".
+            antes, depois = (t.texto.split(miolo, 1)) if miolo else (t.texto, "")
+            corpo += antes.replace("\n", "<br>") + pedaco + depois.replace("\n", "<br>")
         papel = "citacao" if citacoes and e_citacao(p) else "texto"
         linhas.append(f'<p data-papel="{papel}">{corpo.strip()}</p>')
     # Só ASCII (acento vira entidade): o Set-Clipboard -AsHtml do PowerShell 5.1 estraga acento em UTF-8.
@@ -419,17 +524,51 @@ def _sobra_no_fim(depois: tuple[Paragrafo, ...], relator: str) -> bool:
     return not nome or livres not in ([nome, "DESEMBARGADORA"], [nome, "DESEMBARGADOR"])
 
 
-def comparar(voto: Voto, texto_do_projudi: str, processo: str, imagens: int, relator: str) -> list[Diferenca]:
+def _linhas(texto: str) -> list[str]:
+    return [x for x in map(limpar, texto.splitlines()) if x]
+
+
+def _decisao_no_projudi(texto: str, modelo: str, relator: str) -> tuple[Decisao, bool, bool]:
+    """Texto do editor, separado com a ajuda do modelo vazio, capturado antes de colar.
+
+    Devolve também se o cabeçalho é o do modelo e se o fim é só data, nome e cargo.
+    """
+    linhas, base = _linhas(texto), _linhas(modelo)
+    lugar = [i for i, x in enumerate(base) if _A_PREENCHER in _sem_acento(x)]
+    if len(lugar) != 1 or len(base) < lugar[0] + 2 or not _DATA.fullmatch(_sem_acento(base[lugar[0] + 1])):
+        raise MinutaInvalida("A captura do modelo vazio não está como o esperado.")
+    if any("XXX" in _sem_acento(x) for x in linhas):
+        raise MinutaInvalida("Ainda há resto de \"XXX INSIRA O TEXTO AQUI XXX\" no editor.")
+    topo, data = lugar[0], base[lugar[0] + 1]
+    fim = next((i for i in range(len(linhas) - 1, topo - 1, -1) if linhas[i] == data), None)
+    if fim is None:
+        raise MinutaInvalida("Não achei no editor a data do modelo.")
+    partes = [tuple(Paragrafo((Trecho(x),)) for x in p) for p in (linhas[topo:fim], linhas[:topo], linhas[fim:])]
+    assinatura = [_sem_acento(x) for x in linhas[fim + 1 :]]
+    nome = _sem_acento(relator)
+    fim_certo = bool(nome) and assinatura in ([nome, "DESEMBARGADORA"], [nome, "DESEMBARGADOR"])
+    return Decisao(*partes), linhas[:topo] == base[:topo], fim_certo
+
+
+def comparar(
+    voto: Voto | Decisao, texto_do_projudi: str, processo: str, imagens: int, relator: str, modelo: str = ""
+) -> list[Diferenca]:
     """Compara linha a linha. Só ignora linhas vazias, espaços repetidos e caracteres invisíveis.
 
-    Confere também o número do processo no cabeçalho, o que vem depois do último marcador e a
-    quantidade de imagens inseridas entre os marcadores.
+    Confere também o número do processo no cabeçalho, a assinatura no fim e a quantidade de imagens
+    inseridas no texto. Na monocrática e no despacho, `modelo` é o texto do editor antes de colar.
     """
-    paragrafos = [Paragrafo((Trecho(x),)) for x in map(limpar, texto_do_projudi.splitlines()) if x]
-    projudi = dividir(paragrafos)
+    topo_certo = True
+    if isinstance(voto, Decisao):
+        projudi, topo_certo, fim_certo = _decisao_no_projudi(texto_do_projudi, modelo, relator)
+    else:
+        projudi = dividir([Paragrafo((Trecho(x),)) for x in _linhas(texto_do_projudi)])
+        fim_certo = not _sobra_no_fim(projudi.depois, relator)
     diferencas = []
     if not cita_so_o_processo(processo, projudi.antes):
         diferencas.append(Diferenca("cabeçalho (número do processo)", 1, "", ""))
+    elif not topo_certo:
+        diferencas.append(Diferenca("cabeçalho (texto a mais ou alterado antes do item 1)", 1, "", ""))
     for nome, parte in voto.partes().items():
         esperado = [x for p in parte for x in p.linhas]
         achado = [p.texto for p in projudi.partes()[nome]]  # sobra de "[[IMAGEM]]" também é diferença
@@ -439,7 +578,7 @@ def comparar(voto: Voto, texto_do_projudi: str, processo: str, imagens: int, rel
             if a != b:
                 diferencas.append(Diferenca(nome, i + 1, a, b))
                 break
-    if _sobra_no_fim(projudi.depois, relator):
+    if not fim_certo:
         diferencas.append(Diferenca("fim (assinatura ou texto a mais)", 1, "", ""))
     if imagens != voto.imagens:
         diferencas.append(Diferenca("imagens", 1, str(voto.imagens), str(imagens)))
@@ -487,3 +626,16 @@ def sugerir_movimento(voto: Voto) -> tuple[int, str] | None:
     if not linhas or any(_FALA_DE_RESULTADO.search(x) for x in linhas[:-1]):
         return None  # mais de um resultado na ementa
     return next((r for padrao, r in _RESULTADOS if padrao.fullmatch(linhas[-1])), None)
+
+
+_DESPACHO_ESPECIAL = re.compile(
+    r"\bdiligencia(?!s necessarias)|\bsobrest|\bredistribu|\bhomolog|\bsuspen(?:d|s(?!iv))|\bsuspei|\bimpedi(?:d|m)"
+    r"|\baguarde|\bremet|\bdeclin|\bconheco|\b(?:in)?defir|\bprovimento|\bprejudicad|\bconced"
+)
+
+
+def sugerir_movimento_despacho(despacho: Decisao) -> tuple[int, str] | None:
+    """Mero expediente é o caso normal (usuário, 2026-12-28). None = o texto pede outro código: perguntar."""
+    if any(_DESPACHO_ESPECIAL.search(_sem_acento(p.texto).lower()) for p in despacho.corpo):
+        return None
+    return 11010, "Despacho - Mero expediente"
