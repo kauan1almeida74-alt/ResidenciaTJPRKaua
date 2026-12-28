@@ -46,10 +46,19 @@ def _preparar(minuta: Path, processo: str, tipo: str, relator: str, pasta: Path)
         primeira += sum(p.imagens for p in parte)
         print(f"{nome}: {len(parte)} parágrafo(s), {sum(map(v.e_citacao, parte)) if citacoes else 0} citação(ões)")
     print(f"imagens: {voto.imagens}")
+    if any(p.imagens for p in voto.antes + voto.depois):
+        print("PERGUNTE: há imagem fora do texto que será colado.")
+    solta = any(f.solta for f in figuras) or any(f.solta for p in voto.antes + voto.depois for f in p.figuras)
+    vistas: dict[tuple[int, int], int] = {}
     for n, figura in enumerate(figuras, 1):
-        if figura.motivo:
-            print(f"PERGUNTE: a imagem {n} {figura.motivo}; o usuário precisa inserir à mão.")
+        motivo = figura.motivo or ("pode ter forma ou tarja por cima" if solta else "")
+        if motivo:
+            print(f"PERGUNTE: a imagem {n} {motivo}; o usuário precisa inserir à mão.")
             continue
+        tamanho = (figura.largura, figura.altura)
+        if tamanho in vistas:
+            print(f"CONFIRA: as imagens {vistas[tamanho]} e {n} têm o mesmo tamanho; uma troca entre elas só aparece na prévia.")
+        vistas[tamanho] = n
         arquivo = f"imagem-{n:02d}.{figura.extensao}"
         (pasta / arquivo).write_bytes(figura.dados)
         print(f"[[IMAGEM {n}]] = {arquivo}")
@@ -84,7 +93,7 @@ def _conferir(minuta: Path, texto: Path, processo: str, tipo: str, imagens: Path
     imagens.unlink()
     diferencas = v.comparar(_ler(minuta, processo, tipo, relator), conteudo, processo, v.ler_imagens(figuras), relator, vazio)
     if not diferencas:
-        print("IGUAL: texto, processo, assinatura e imagens conferem com a minuta.")
+        print("IGUAL: texto, processo, assinatura e quantidade, lugar e tamanho das imagens conferem. O conteúdo das imagens, veja na prévia.")
         return 0
     detalhe = []
     for d in diferencas:

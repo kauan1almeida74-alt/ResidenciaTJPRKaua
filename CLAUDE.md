@@ -46,6 +46,7 @@ Peça aprovação ao usuário antes de: chamar o `arquiteto`; abrir mais de 3 ag
 
 Regra dada pelo usuário em 2026-12-19: ao terminar qualquer implementação, faça commit, push e abra a PR **sem perguntar**; acompanhe a CI, corrija o que falhar e faça o merge na `main`; depois atualize o computador com `git pull`. Vale o bloqueio do pre-commit (nunca `--no-verify`), e não entra no commit mudança que não seja da tarefa. Com teste ou CI falhando, não faça o merge.
 Regra acrescentada em 2026-12-20: antes de abrir a PR, faça sempre a revisão em **Gemini Neon** (`gemini-4-neon-medium` ou `gemini-4-neon-high`, conforme a complexidade).
+Exceção aceita pelo usuário em 2026-12-28: enquanto o Gemini Neon estiver indisponível (erro de modelo não encontrado), a revisão pode rodar em outro modelo. Tente o Gemini Neon primeiro e diga na PR qual modelo revisou.
 
 ## Painel local
 

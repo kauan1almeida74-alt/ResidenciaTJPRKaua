@@ -4,6 +4,7 @@ import html
 import json
 import struct
 import zipfile
+from dataclasses import replace
 
 import pytest
 
@@ -84,7 +85,7 @@ def no_editor(voto, largura=600):
     for parte in voto.partes().values():
         pedacos = "\n".join(x.texto for x in parte).split(v.IMAGEM)
         for k, f in enumerate(f for x in parte for f in x.figuras):
-            achadas.append(v.ImagemNoEditor("".join(pedacos[: k + 1]), "".join(pedacos[k + 1 :]), largura, f.proporcao))
+            achadas.append(v.ImagemNoEditor("".join(pedacos[: k + 1]), "".join(pedacos[k + 1 :]), largura, largura * (f.altura or 1) / (f.largura or 1), (f.largura or 1, f.altura or 1)))
     return achadas
 
 
@@ -363,7 +364,7 @@ def test_decisao_aponta_diferencas(tmp_path):
     assert partes(certo.replace("Fulana F. Tal", "Desembargadora Fulana F. Tal")) == ["fim"]  # modelo sem ajuste
     assert partes(certo.replace("\nDesembargadora", "\nMagistrada")) == ["fim"]
     assert partes(certo + "\nSobra.") == ["fim"]
-    assert partes(certo, [v.ImagemNoEditor("", "", 600, 1.0)]) == ["imagens"]
+    assert partes(certo, [v.ImagemNoEditor("", "", 600, 600, (1, 1))]) == ["imagens"]
     assert partes(certo.replace("1. Retifique", "Texto velho.\n1. Retifique")) == ["texto"]
     assert partes(certo.replace("Autos", "Texto velho.\nAutos"))[0] == "cabeçalho"
     assert partes(certo.replace(DATA, f"{DATA}\n{RELATORA}\nDesembargadora\n{DATA}")) == ["texto"]
@@ -459,11 +460,20 @@ def png(largura, altura):
 
 
 def jpg(largura, altura):
-    return b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08" + struct.pack(">HH", altura, largura) + b"resto"
+    return b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08" + struct.pack(">HH", altura, largura) + bytes(10) + b"\xff\xdapontos"
 
 
-def desenho(ident, dentro=""):
-    return f'<w:drawing><x xmlns:a="{A}" xmlns:r="{R}"><a:blip r:embed="{ident}"/>{dentro}</x></w:drawing>'
+WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+
+
+def desenho(ident, tamanho=(800, 400), blip="", corte="<a:srcRect/>", preencher="<a:fillRect/>", xfrm="", forma="rect", docpr="", extra="", tipo="inline"):
+    cx, cy = (x * 9525 for x in tamanho)
+    return (
+        f'<w:drawing xmlns:a="{A}" xmlns:r="{R}" xmlns:wp="{WP}"><wp:{tipo}><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr {docpr}/>'
+        f'<a:graphic><a:graphicData><pic><blipFill><a:blip r:embed="{ident}">{blip}</a:blip>{corte}<a:stretch>{preencher}</a:stretch></blipFill>'
+        f'<spPr><a:xfrm {xfrm}><a:off/><a:ext/></a:xfrm><a:prstGeom prst="{forma}"><a:avLst/></a:prstGeom></spPr></pic>{extra}'
+        f"</a:graphicData></a:graphic></wp:{tipo}></w:drawing>"
+    )
 
 
 def com_imagens(tmp_path, *itens, midia):
@@ -471,48 +481,70 @@ def com_imagens(tmp_path, *itens, midia):
 
 
 def duas(tmp_path):
-    itens = (p("1. Veja o primeiro documento:"), p(extra=desenho("r1")), p("Agora o segundo:"), p(extra=desenho("r2")), p("2. Intimem-se."))
+    itens = (p("1. Veja o primeiro documento:"), p(extra=desenho("r1")), p("Agora o segundo:"), p(extra=desenho("r2", (300, 600))), p("2. Intimem-se."))
     return com_imagens(tmp_path, *itens, midia={"r1": png(800, 400), "r2": jpg(300, 600)})
 
 
 def test_extrai_as_imagens_na_ordem(tmp_path):
     figuras = [f for x in duas(tmp_path).corpo for f in x.figuras]
-    assert [(f.extensao, f.proporcao, f.motivo) for f in figuras] == [("png", 2.0, ""), ("jpg", 0.5, "")]
+    assert [(f.extensao, f.largura, f.altura, f.motivo) for f in figuras] == [("png", 800, 400, ""), ("jpg", 300, 600, "")]
     assert figuras[0].dados == png(800, 400)
     saida = v.para_html(duas(tmp_path).corpo, primeira_imagem=3)
     assert saida.index("[[IMAGEM 3]]") < saida.index("segundo") < saida.index("[[IMAGEM 4]]")
 
 
+P = {"r1": png(800, 400)}
+
+
 @pytest.mark.parametrize(("extra", "midia"), [
-    (desenho("r1", '<a:srcRect l="1000"/>'), {"r1": png(8, 4)}),
-    (desenho("r1", '<a:xfrm rot="5400000"/>'), {"r1": png(8, 4)}),
-    (desenho("r1", '<a:xfrm flipH="1"/>'), {"r1": png(8, 4)}),
-    (desenho("r1", '<a:blip r:embed="r1"/>'), {"r1": png(8, 4)}),
-    (desenho("r9"), {"r1": png(8, 4)}),
+    (desenho("r1", corte='<a:srcRect l="1000"/>'), P),
+    (desenho("r1", preencher='<a:fillRect l="-9000"/>'), P),
+    (desenho("r1", xfrm='rot="5400000"'), P),
+    (desenho("r1", xfrm='flipH="1"'), P),
+    (desenho("r1", forma="ellipse"), P),
+    (desenho("r1", blip='<a:lum bright="-100000"/>'), P),
+    (desenho("r1", blip='<a:alphaModFix amt="0"/>'), P),
+    (desenho("r1", docpr='hidden="1"'), P),
+    (desenho("r1", extra="<wsp/>"), P),  # tarja agrupada com a imagem
+    (desenho("r1", tamanho=(400, 800)), P),  # esticada
+    (desenho("r1", tipo="anchor"), P),
+    (desenho("r9"), P),
     (desenho("r1"), {"r1": b"\xd7\xcd\xc6\x9a formato antigo"}),
     ("<w:drawing/>", None),
+    ("<w:pict/>", None),
 ])
 def test_imagem_que_nao_sairia_igual_fica_para_o_usuario(tmp_path, extra, midia):
     d = com_imagens(tmp_path, p("1. Veja:"), p(extra=extra), midia=midia)
     assert d.imagens == 1 and d.corpo[1].figuras[0].motivo and not d.corpo[1].figuras[0].dados
 
 
-def test_corte_zero_nao_e_corte(tmp_path):
-    d = com_imagens(tmp_path, p("1. Veja:"), p(extra=desenho("r1", '<a:srcRect/><a:xfrm rot="0"/>')), midia={"r1": png(8, 4)})
+def test_imagem_simples_do_word_e_aceita(tmp_path):
+    extra = desenho("r1", corte='<a:srcRect l="0"/>', xfrm='rot="0"', blip="<a:extLst><a:ext><qualquer/></a:ext></a:extLst>")
+    d = com_imagens(tmp_path, p("1. Veja:"), p(extra=extra), midia=P)
     assert not d.corpo[1].figuras[0].motivo
+
+
+def test_tira_os_dados_da_camera(tmp_path):
+    exif = b"\xff\xe1\x00\x0aExif-GPS"
+    com = jpg(800, 400)[:2] + exif + jpg(800, 400)[2:]
+    d = com_imagens(tmp_path, p("1. Veja:"), p(extra=desenho("r1")), midia={"r1": com})
+    assert d.corpo[1].figuras[0].dados == jpg(800, 400)
 
 
 def test_confere_lugar_ordem_e_largura(tmp_path):
     d = duas(tmp_path)
     certo = editor(d).replace(v.IMAGEM, "")
     a, b = no_editor(d)
-    trocadas = [v.ImagemNoEditor(a.antes, a.depois, 600, b.proporcao), v.ImagemNoEditor(b.antes, b.depois, 600, a.proporcao)]
-    juntas = [a, v.ImagemNoEditor(a.antes, a.depois, 600, b.proporcao)]
+    trocadas = [replace(a, original=b.original, altura=b.altura), replace(b, original=a.original, altura=a.altura)]
+    juntas = [a, replace(b, antes=a.antes, depois=a.depois)]
+    brasao = replace(a, cabecalho=True)
 
     def partes(imagens):
         return [x.parte for x in comparar(d, certo, imagens)]
 
-    assert partes([a, b]) == []
+    assert partes([a, b]) == partes([brasao, a, b]) == []
+    assert partes([brasao, brasao, a, b]) == ["imagens (há mais que o brasão no cabeçalho)"]
+    assert partes([replace(a, altura=100), b]) == ["imagem 1 (esticada ou não carregada)"]
     assert partes([a]) == ["imagens (quantidade)"]
     assert partes(juntas) == ["imagem 2 (fora do lugar)"]
     assert all("parece ser outra" in x for x in partes(trocadas)) and len(partes(trocadas)) == 2
@@ -520,8 +552,9 @@ def test_confere_lugar_ordem_e_largura(tmp_path):
 
 
 def test_captura_das_imagens():
-    um = [{"antes": "x", "depois": "y", "largura": 600, "proporcao": 2}]
-    assert v.ler_imagens(json.dumps(um)) == v.ler_imagens(json.dumps(json.dumps(um))) == [v.ImagemNoEditor("x", "y", 600, 2.0)]
+    um = [{"antes": "x", "depois": "y", "largura": 600, "altura": 300, "original": [800, 400], "cabecalho": False}]
+    esperado = [v.ImagemNoEditor("x", "y", 600, 300, (800, 400))]
+    assert v.ler_imagens(json.dumps(um)) == v.ler_imagens(json.dumps(json.dumps(um))) == esperado
     for ruim in ("", "{}x", '[{"antes": "x"}]', "[1]"):
         with pytest.raises(v.MinutaInvalida):
             v.ler_imagens(ruim)
@@ -531,13 +564,19 @@ def test_preparar_grava_as_imagens(tmp_path, capsys):
     spec = importlib.util.spec_from_file_location("script_minuta", RAIZ / "scripts" / "minuta.py")
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
-    corpo = corpo_despacho(p("1. Veja:"), p(extra=desenho("r1")), p(extra=desenho("r9")))
-    minuta, pasta = docx(tmp_path, corpo, midia={"r1": png(8, 4)}), tmp_path / "saida"
+    corpo = corpo_despacho(p("1. Veja:"), p(extra=desenho("r1")), p(extra=desenho("r9")), p(extra=desenho("r1")))
+    minuta, pasta = docx(tmp_path, corpo, midia=P), tmp_path / "saida"
     pasta.mkdir()
     (pasta / "imagem-07.png").write_bytes(b"de outro processo")
     alvo = ["--processo", CURTO, "--relator", RELATORA, "--tipo", "despacho"]
     assert script.main(["preparar", str(minuta), *alvo], pasta) == 0
     saida = capsys.readouterr().out
     assert "[[IMAGEM 1]] = imagem-01.png" in saida and "PERGUNTE: a imagem 2" in saida
-    assert [a.name for a in pasta.glob("imagem-*")] == ["imagem-01.png"]
-    assert (pasta / "imagem-01.png").read_bytes() == png(8, 4)
+    assert "CONFIRA: as imagens 1 e 3" in saida
+    assert sorted(a.name for a in pasta.glob("imagem-*")) == ["imagem-01.png", "imagem-03.png"]
+    assert (pasta / "imagem-01.png").read_bytes() == png(800, 400)
+    # Forma solta pode ser tarja por cima da imagem: nenhuma sai do Word.
+    com_tarja = docx(tmp_path, corpo_despacho(p("1. Veja:"), p(extra=desenho("r1")), p(extra="<w:pict/>")), midia=P)
+    assert script.main(["preparar", str(com_tarja), *alvo], pasta) == 0
+    assert "a imagem 1 pode ter forma ou tarja por cima" in capsys.readouterr().out
+    assert not list(pasta.glob("imagem-*"))

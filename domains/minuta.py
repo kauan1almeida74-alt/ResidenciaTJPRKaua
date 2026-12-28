@@ -26,7 +26,7 @@ from xml.etree import ElementTree
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
-_V = "{urn:schemas-microsoft-com:vml}"
+_WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 IMAGEM = "[[IMAGEM]]"
 LARGURA_IMAGEM = 600  # pixels, no editor do Projudi
@@ -66,8 +66,10 @@ class Figura:
 
     dados: bytes = b""
     extensao: str = ""
-    proporcao: float = 0.0  # largura dividida pela altura
+    largura: int = 0  # pixels do arquivo
+    altura: int = 0
     motivo: str = ""
+    solta: bool = False  # pode estar por cima de outra imagem
 
 
 @dataclass(frozen=True)
@@ -326,25 +328,43 @@ def _filhos(no: ElementTree.Element, alvo: str):
             raise MinutaInvalida("A minuta tem um elemento do Word que não sei copiar sem risco. Insira à mão.")
 
 
-def _formato(dados: bytes) -> tuple[str, float]:
-    """Extensão e proporção pelo conteúdo do arquivo. ("", 0) = formato não aceito."""
+_DESENHO_SIMPLES = frozenset((
+    "inline", "extent", "effectExtent", "docPr", "cNvGraphicFramePr", "graphicFrameLocks", "graphic", "graphicData",
+    "pic", "nvPicPr", "cNvPr", "cNvPicPr", "picLocks", "blipFill", "blip", "srcRect", "stretch", "fillRect",
+    "spPr", "xfrm", "off", "ext", "prstGeom", "avLst", "noFill",
+))
+
+
+def _segmentos_jpg(dados: bytes):
+    """(tipo, início, fim) de cada segmento antes dos pontos da imagem."""
+    i = 2
+    while i + 4 <= len(dados) and dados[i] == 0xFF and dados[i + 1] != 0xDA:
+        fim = i + 2 + int.from_bytes(dados[i + 2 : i + 4], "big")
+        if fim < i + 4 or fim > len(dados):
+            return
+        yield dados[i + 1], i, fim
+        i = fim
+
+
+def _sem_exif(dados: bytes) -> bytes:
+    """Tira os dados da câmera (local, aparelho, miniatura). Os pontos da imagem não mudam."""
+    for _, inicio, fim in reversed([s for s in _segmentos_jpg(dados) if s[0] == 0xE1]):
+        dados = dados[:inicio] + dados[fim:]
+    return dados
+
+
+def _formato(dados: bytes) -> tuple[str, int, int]:
+    """Extensão, largura e altura pelo conteúdo do arquivo. ("", 0, 0) = formato não aceito."""
     if dados[:8] == b"\x89PNG\r\n\x1a\n" and len(dados) >= 24:
-        largura, altura = struct.unpack(">II", dados[16:24])
-        return "png", largura / altura if altura else 0.0
+        return ("png", *struct.unpack(">II", dados[16:24]))
     if dados[:6] in (b"GIF87a", b"GIF89a") and len(dados) >= 10:
-        largura, altura = struct.unpack("<HH", dados[6:10])
-        return "gif", largura / altura if altura else 0.0
+        return ("gif", *struct.unpack("<HH", dados[6:10]))
     if dados[:2] == b"\xff\xd8":
-        i = 2
-        while i + 9 <= len(dados) and dados[i] == 0xFF:
-            tipo, tamanho = dados[i + 1], int.from_bytes(dados[i + 2 : i + 4], "big")
-            if 0xC0 <= tipo <= 0xCF and tipo not in (0xC4, 0xC8, 0xCC):
-                altura, largura = struct.unpack(">HH", dados[i + 5 : i + 9])
-                return "jpg", largura / altura if altura else 0.0
-            if tamanho < 2:
-                break
-            i += 2 + tamanho
-    return "", 0.0
+        for tipo, inicio, fim in _segmentos_jpg(dados):
+            if 0xC0 <= tipo <= 0xCF and tipo not in (0xC4, 0xC8, 0xCC) and fim - inicio >= 9:
+                altura, largura = struct.unpack(">HH", dados[inicio + 5 : inicio + 9])
+                return "jpg", largura, altura
+    return "", 0, 0
 
 
 class _Midia:
@@ -365,24 +385,43 @@ class _Midia:
                 continue
 
     def figura(self, no: ElementTree.Element) -> Figura:
-        blips = list(no.iter(_A + "blip"))
-        antigas = list(no.iter(_V + "imagedata"))
-        if len(blips) + len(antigas) != 1:
-            return Figura(motivo="é forma, gráfico ou grupo de imagens")
-        dados = self._dados.get(blips[0].get(_R + "embed", "") if blips else antigas[0].get(_R + "id", ""))
+        """Só aceita imagem simples, na linha do texto. O que não conheço fica para o usuário."""
+        if no.tag != _W + "drawing" or len(no) != 1 or no[0].tag != _WP + "inline":
+            # Forma ou imagem solta pode estar por cima de outra (tarja): nenhuma vai sozinha.
+            return Figura(motivo="é forma ou imagem solta na página", solta=True)
+        nos = list(_sem_extensoes(no[0]))
+        nomes = [x.tag.rsplit("}", 1)[-1] for x in nos]
+        if nomes.count("pic") != 1 or nomes.count("blip") != 1 or not _DESENHO_SIMPLES.issuperset(nomes):
+            return Figura(motivo="tem forma, efeito, borda ou grupo do Word")
+        no_de = dict(zip(nomes, nos))
+        if no_de.get("docPr") is not None and no_de["docPr"].get("hidden", "0") not in ("0", "false"):
+            return Figura(motivo="está oculta no Word")
+        if any(x != "0" for nome in ("srcRect", "fillRect") if nome in no_de for x in no_de[nome].attrib.values()):
+            return Figura(motivo="foi recortada no Word, e o arquivo traz a parte cortada")
+        if "prstGeom" in no_de and no_de["prstGeom"].get("prst") != "rect":
+            return Figura(motivo="foi recortada em uma forma no Word")
+        if "xfrm" in no_de and any(no_de["xfrm"].get(x, "0") not in ("0", "false") for x in ("rot", "flipH", "flipV")):
+            return Figura(motivo="foi girada ou espelhada no Word")
+        dados = self._dados.get(no_de["blip"].get(_R + "embed", ""))
         if dados is None:
             return Figura(motivo="não está guardada no arquivo ou é grande demais")
-        cortes = [x for corte in no.iter(_A + "srcRect") for x in corte.attrib.values()]
-        cortes += [x for nome, x in (antigas[0].attrib.items() if antigas else ()) if nome.startswith("crop")]
-        if any(x not in ("0", "0f") for x in cortes):
-            return Figura(motivo="foi recortada no Word, e o arquivo traz a parte cortada")
-        for giro in no.iter(_A + "xfrm"):
-            if giro.get("rot", "0") != "0" or giro.get("flipH", "0") not in ("0", "false") or giro.get("flipV", "0") not in ("0", "false"):
-                return Figura(motivo="foi girada ou espelhada no Word")
-        extensao, proporcao = _formato(dados)
-        if not proporcao:
+        extensao, largura, altura = _formato(dados)
+        if not largura or not altura:
             return Figura(motivo="está em formato que o Projudi pode não aceitar")
-        return Figura(dados, extensao, proporcao)
+        try:
+            na_pagina = int(no_de["extent"].get("cx", "")) / int(no_de["extent"].get("cy", ""))
+        except (KeyError, ValueError, ZeroDivisionError):
+            return Figura(motivo="está sem tamanho definido no Word")
+        if abs(na_pagina * altura / largura - 1) > 0.03:
+            return Figura(motivo="foi esticada no Word")
+        return Figura(_sem_exif(dados) if extensao == "jpg" else dados, extensao, largura, altura)
+
+
+def _sem_extensoes(no: ElementTree.Element):
+    yield no
+    for filho in no:
+        if filho.tag != _A + "extLst":
+            yield from _sem_extensoes(filho)
 
 
 def _texto_do_trecho(no: ElementTree.Element, midia: _Midia, figuras: list[Figura]) -> str:
@@ -605,17 +644,25 @@ class Diferenca:
 class ImagemNoEditor:
     antes: str  # texto do editor antes e depois da imagem
     depois: str
-    largura: int
-    proporcao: float
+    largura: float  # como aparece no editor
+    altura: float
+    original: tuple[int, int]  # largura e altura do arquivo que está no Projudi
+    cabecalho: bool = False
 
 
 def ler_imagens(texto: str) -> list[ImagemNoEditor]:
-    """Lê a captura das imagens do editor (JSON), já sem o brasão do cabeçalho."""
+    """Lê a captura das imagens do editor (JSON), com o brasão do cabeçalho marcado."""
     try:
         dados = json.loads(texto)
         dados = json.loads(dados) if isinstance(dados, str) else dados
-        return [ImagemNoEditor(str(d["antes"]), str(d["depois"]), int(d["largura"]), float(d["proporcao"])) for d in dados]
-    except (ValueError, TypeError, KeyError) as erro:
+        return [
+            ImagemNoEditor(
+                str(d["antes"]), str(d["depois"]), float(d["largura"]), float(d["altura"]),
+                (int(d["original"][0]), int(d["original"][1])), d["cabecalho"] is True,
+            )
+            for d in dados
+        ]
+    except (ValueError, TypeError, KeyError, IndexError) as erro:
         raise MinutaInvalida("A captura das imagens do editor não está como o esperado.") from erro
 
 
@@ -624,7 +671,10 @@ def _junto(texto: str) -> str:
 
 
 def _conferir_imagens(voto: Voto | Decisao, achadas: list[ImagemNoEditor]) -> list[Diferenca]:
-    """Quantidade, lugar (texto vizinho), proporção e largura de cada imagem, na ordem."""
+    """Quantidade, lugar (texto vizinho) e tamanho de cada imagem, na ordem. O conteúdo não é comparado."""
+    if sum(x.cabecalho for x in achadas) > 1:
+        return [Diferenca("imagens (há mais que o brasão no cabeçalho)", 1, "", "")]
+    achadas = [x for x in achadas if not x.cabecalho]
     if len(achadas) != voto.imagens:
         return [Diferenca("imagens (quantidade)", 1, str(voto.imagens), str(len(achadas)))]
     diferencas, i = [], 0
@@ -637,10 +687,13 @@ def _conferir_imagens(voto: Voto | Decisao, achadas: list[ImagemNoEditor]) -> li
             i += 1
             if not (_junto(achada.antes).endswith(antes) and _junto(achada.depois).startswith(depois)):
                 diferencas.append(Diferenca(f"imagem {i} (fora do lugar)", 1, "", ""))
-            if figura.proporcao and abs(achada.proporcao / figura.proporcao - 1) > 0.03:
-                diferencas.append(Diferenca(f"imagem {i} (parece ser outra: proporção diferente)", 1, "", ""))
-            if achada.largura != LARGURA_IMAGEM:
-                diferencas.append(Diferenca(f"imagem {i} (largura)", 1, str(LARGURA_IMAGEM), str(achada.largura)))
+            if figura.largura and achada.original != (figura.largura, figura.altura):
+                diferencas.append(Diferenca(f"imagem {i} (parece ser outra: o arquivo tem outro tamanho)", 1, "", ""))
+            if round(achada.largura) != LARGURA_IMAGEM:
+                diferencas.append(Diferenca(f"imagem {i} (largura)", 1, str(LARGURA_IMAGEM), str(round(achada.largura))))
+            largura, altura = achada.original
+            if not largura or abs(achada.altura - achada.largura * altura / largura) > 2:
+                diferencas.append(Diferenca(f"imagem {i} (esticada ou não carregada)", 1, "", ""))
     return diferencas
 
 
@@ -686,7 +739,7 @@ def comparar(
     """Compara linha a linha. Só ignora linhas vazias, espaços repetidos e caracteres invisíveis.
 
     Confere também o número do processo no cabeçalho, a assinatura no fim e as imagens
-    inseridas no texto (quantidade, lugar, proporção e largura). Na monocrática e no despacho, `modelo` é o texto do editor antes de colar.
+    inseridas no texto (quantidade, lugar e tamanho). Na monocrática e no despacho, `modelo` é o texto do editor antes de colar.
     """
     topo_certo = True
     if isinstance(voto, Decisao):
