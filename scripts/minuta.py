@@ -35,8 +35,8 @@ def _ler(minuta: Path, processo: str, tipo: str, relator: str) -> v.Voto | v.Dec
 
 def _preparar(minuta: Path, processo: str, tipo: str, relator: str, pasta: Path) -> int:
     pasta.mkdir(parents=True, exist_ok=True)
-    for velho in [*pasta.glob("*.html"), *pasta.glob("*.txt")]:  # nunca sobra texto do processo anterior
-        velho.unlink()
+    for velho in [*pasta.glob("*.html"), pasta / "projudi.txt", pasta / "diferencas.txt"]:  # nunca sobra texto do processo anterior
+        velho.unlink(missing_ok=True)
     voto = _ler(minuta, processo, tipo, relator)
     for nome, parte in voto.partes().items():
         citacoes = nome in ("relatorio", "fundamentacao", "texto")
@@ -48,8 +48,8 @@ def _preparar(minuta: Path, processo: str, tipo: str, relator: str, pasta: Path)
         print(f"fora da colagem: {len(voto.antes)} linha(s) antes do item 1 e {len(voto.depois)} de data e assinatura")
         if len(voto.antes) > 1:
             print("PERGUNTE: há mais que o título antes do item \"1.\", e isso não será colado.")
-        if not voto.depois:
-            print("PERGUNTE: a minuta não tem data nem assinatura no fim; confira se o texto está completo.")
+        if not voto.tem_data:
+            print("PERGUNTE: não achei a linha da data no fim da minuta; confira se o texto está completo e sem data sobrando.")
     elif voto.depois:
         print(f"PERGUNTE: há {len(voto.depois)} parágrafo(s) depois de FIM FUNDAMENTACAO, que não serão colados.")
     if any(p.realce for p in todos):

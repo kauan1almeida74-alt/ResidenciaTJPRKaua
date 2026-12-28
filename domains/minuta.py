@@ -116,6 +116,12 @@ class Decisao:
     def imagens(self) -> int:
         return sum(p.imagens for p in self.corpo)
 
+    @property
+    def tem_data(self) -> bool:
+        """A parte retirada do fim tem a linha da data (ou "assinado digitalmente")."""
+        fim = [_sem_acento(p.texto) for p in self.depois]
+        return any(_ASSINADO.fullmatch(t) or _DATA.fullmatch(t) for t in fim)
+
 
 def limpar(texto: str) -> str:
     """Tira caracteres invisíveis e junta espaços. Não mexe em letra, acento nem pontuação."""
@@ -624,7 +630,7 @@ def sugerir_movimento(voto: Voto) -> tuple[int, str] | None:
 
 _DESPACHO_ESPECIAL = re.compile(
     r"\bdiligencia(?!s necessarias)|\bsobrest|\bredistribu|\bhomolog|\bsuspen(?:d|s(?!iv))|\bsuspei|\bimpedi(?:d|m)"
-    r"|\baguarde|\bremet|\bdeclin|\bconheco|\b(?:in)?defir"
+    r"|\baguarde|\bremet|\bdeclin|\bconheco|\b(?:in)?defir|\bprovimento|\bprejudicad|\bconced"
 )
 
 

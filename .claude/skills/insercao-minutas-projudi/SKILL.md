@@ -95,7 +95,7 @@ Depois confira:
 10. Clique em "Continuar". Na prévia, confira cabeçalho, recuo dos parágrafos, espaço depois de "1.", citações, imagens e assinatura. Errado: "Voltar" e corrija.
 11. Clique em "Salvar" nessa janela. Tem de aparecer "Dados da pré-análise salvos com sucesso" e um arquivo só do tipo certo na tabela. O Projudi cria sozinho o arquivo "Publicação em Diário": não mexa nele, nem em "Criar Comunicação Recursal", "Sobrestamento Parcial" e "Agrupador".
 12. Reabra o arquivo gravado pelo ícone de edição da coluna "Ação" (confira antes a dica do ícone), capture, confira de novo e saia por "Voltar", sem salvar. Essa é a conferência que vale. Se o ícone não abrir o editor, avise o usuário e peça que ele confira o PDF gravado.
-13. Ajuste pedido depois de salvar: edite esse mesmo arquivo pelo mesmo ícone e repita os itens 9 a 12. Nunca crie um segundo arquivo.
+13. Ajuste pedido depois de salvar: diga ao usuário que vai editar o arquivo já gravado e espere o OK. Com o OK, edite esse mesmo arquivo pelo mesmo ícone e repita os itens 9 a 12. Nunca crie um segundo arquivo.
 
 ## 6. Tipo de movimento
 

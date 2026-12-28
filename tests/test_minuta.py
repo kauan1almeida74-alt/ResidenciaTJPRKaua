@@ -364,6 +364,8 @@ def test_decisao_aponta_diferencas(tmp_path):
     ("1. Remetam-se os autos ao Juízo competente.", None),
     ("1. Defiro o pedido de efeito suspensivo.", None),
     ("1. Não conheço do recurso.", None),
+    ("1. Nego provimento ao recurso.", None),
+    ("1. Concedo a liminar.", None),
     ("1. Intimem-se. Diligências necessárias.", 11010),
 ])
 def test_movimento_do_despacho(tmp_path, texto, codigo):
@@ -415,3 +417,10 @@ def test_nome_e_cargo_no_mesmo_paragrafo_para(tmp_path):
     corpo = [p(f"Apelação nº {CNJ}"), p("1. Retifique-se."), p(RELATORA, extra="<w:br/><w:t>Desembargadora</w:t>")]
     with pytest.raises(v.MinutaInvalida):
         v.separar_decisao(v.ler_docx(docx(tmp_path, corpo)), RELATORA)
+
+
+def test_data_fora_do_padrao_e_apontada(tmp_path):
+    fim = [p(RELATORA), p("Desembargadora")]
+    corpo = [p(f"Apelação nº {CNJ}"), p("1. Cumpra-se."), p("Data da assinatura digital."), *fim]
+    assert not v.separar_decisao(v.ler_docx(docx(tmp_path, corpo)), RELATORA).tem_data
+    assert despacho(tmp_path).tem_data
