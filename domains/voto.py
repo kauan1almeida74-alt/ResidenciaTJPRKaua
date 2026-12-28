@@ -1,0 +1,489 @@
+"""Voto (Julgamento Colegiado): lê a minuta em .docx, separa as partes e confere com o Projudi.
+
+Só leitura e texto: não abre navegador, não clica e não acessa a rede. Quem mexe no Projudi é a
+skill `inserir-voto-projudi`, com as travas dela.
+
+Na dúvida, falha: só passa o que está na lista de permitidos. Marcador fora do lugar, alteração
+controlada pendente, tabela, nota, texto riscado ou oculto, numeração automática ou qualquer
+elemento desconhecido param a leitura, porque o texto colado sairia diferente do voto aprovado.
+
+LGPD: nada aqui grava log. As mensagens de erro não trazem conteúdo da minuta.
+"""
+from __future__ import annotations
+
+import html
+import re
+import unicodedata
+import zipfile
+from dataclasses import dataclass, replace
+from pathlib import Path
+from xml.etree import ElementTree
+
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+IMAGEM = "[[IMAGEM]]"
+MARCADORES = (
+    "XXX INICIO EMENTA XXX",
+    "XXX FIM EMENTA XXX",
+    "XXX INICIO RELATORIO XXX",
+    "XXX FIM RELATORIO XXX",
+    "XXX INICIO FUNDAMENTACAO XXX",
+    "XXX FIM FUNDAMENTACAO XXX",
+)
+RECUO_CITACAO = 1000  # twips (cerca de 1,8 cm): recuo do parágrafo inteiro, não o da primeira linha
+LIMITE_XML = 30_000_000
+_INVISIVEIS = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
+_NUMERO_CURTO = re.compile(r"0*(\d{1,7})-(\d{2})\.(\d{4})")
+_NUMERO_CNJ = re.compile(r"(?<!\d)(\d{7})-(\d{2})\.(\d{4})\.(\d\.\d{2})\.\d{4}(?!\d)")
+_TJPR = "8.16"
+
+
+class MinutaInvalida(Exception):
+    """A minuta não pode ser inserida automaticamente. A mensagem não traz conteúdo dela."""
+
+
+@dataclass(frozen=True)
+class Trecho:
+    texto: str
+    negrito: bool = False
+    italico: bool = False
+    sublinhado: bool = False
+    posicao: str = ""  # "sup" (sobrescrito) ou "sub" (subscrito)
+
+
+@dataclass(frozen=True)
+class Paragrafo:
+    """`IMAGEM` marca no texto o lugar de cada imagem; "\\n" é quebra de linha dentro do parágrafo."""
+
+    trechos: tuple[Trecho, ...]
+    recuo: int = 0
+    realce: bool = False  # tem cor ou realce, que se perde ao colar
+    comentario: bool = False
+
+    @property
+    def texto(self) -> str:
+        return "".join(t.texto for t in self.trechos)
+
+    @property
+    def imagens(self) -> int:
+        return self.texto.count(IMAGEM)
+
+    @property
+    def linhas(self) -> list[str]:
+        """Linhas não vazias, sem a marca de imagem: é o que o editor do Projudi deve mostrar."""
+        return [x for x in map(limpar, self.texto.replace(IMAGEM, " ").split("\n")) if x]
+
+    @property
+    def vazio(self) -> bool:
+        return not limpar(self.texto)
+
+
+@dataclass(frozen=True)
+class Voto:
+    ementa: tuple[Paragrafo, ...]
+    vistos: tuple[Paragrafo, ...]
+    relatorio: tuple[Paragrafo, ...]
+    fundamentacao: tuple[Paragrafo, ...]
+    antes: tuple[Paragrafo, ...] = ()  # fora dos marcadores: não é colado no Projudi
+    depois: tuple[Paragrafo, ...] = ()
+
+    def partes(self) -> dict[str, tuple[Paragrafo, ...]]:
+        return {
+            "ementa": self.ementa,
+            "vistos": self.vistos,
+            "relatorio": self.relatorio,
+            "fundamentacao": self.fundamentacao,
+        }
+
+    @property
+    def imagens(self) -> int:
+        return sum(p.imagens for parte in self.partes().values() for p in parte)
+
+
+def limpar(texto: str) -> str:
+    """Tira caracteres invisíveis e junta espaços. Não mexe em letra, acento nem pontuação."""
+    return " ".join(_INVISIVEIS.sub("", unicodedata.normalize("NFC", texto)).split())
+
+
+# --- leitura do .docx ---
+
+
+def _xml(pacote: zipfile.ZipFile, nome: str) -> ElementTree.Element | None:
+    try:
+        info = pacote.getinfo(nome)
+    except KeyError:
+        return None
+    if info.file_size > LIMITE_XML:
+        raise MinutaInvalida("O arquivo Word é grande demais.")
+    dados = pacote.read(info)
+    if b"<!DOCTYPE" in dados or b"<!ENTITY" in dados:
+        raise MinutaInvalida("O arquivo Word tem conteúdo não aceito.")
+    return ElementTree.fromstring(dados)
+
+
+def _ligado(props: ElementTree.Element | None, nome: str) -> bool | None:
+    no = props.find(_W + nome) if props is not None else None
+    if no is None:
+        return None
+    return no.get(_W + "val", "true").lower() not in ("0", "false", "off", "none")
+
+
+def _medida(props: ElementTree.Element | None, *nomes: str) -> int | None:
+    ind = props.find(_W + "ind") if props is not None else None
+    if ind is None:
+        return None
+    valor = next((ind.get(_W + n) for n in nomes if ind.get(_W + n) is not None), None)
+    try:
+        return int(float(valor)) if valor is not None else None
+    except ValueError:
+        return None
+
+
+class _Estilos:
+    def __init__(self, raiz: ElementTree.Element | None):
+        self._nos: dict[str, ElementTree.Element] = {}
+        self.padrao: str | None = None
+        self._base_r = self._base_p = None
+        if raiz is None:
+            return
+        self._base_r = raiz.find(f"{_W}docDefaults/{_W}rPrDefault/{_W}rPr")
+        self._base_p = raiz.find(f"{_W}docDefaults/{_W}pPrDefault/{_W}pPr")
+        for no in raiz.findall(_W + "style"):
+            ident = no.get(_W + "styleId")
+            if not ident:
+                continue
+            self._nos[ident] = no
+            if no.get(_W + "type") == "paragraph" and no.get(_W + "default") in ("1", "true"):
+                self.padrao = ident
+
+    def cadeia(self, ident: str | None) -> list[ElementTree.Element]:
+        nos: list[ElementTree.Element] = []
+        vistos: set[str] = set()
+        while ident and ident in self._nos and ident not in vistos:
+            vistos.add(ident)
+            no = self._nos[ident]
+            nos.append(no)
+            base = no.find(_W + "basedOn")
+            ident = base.get(_W + "val") if base is not None else None
+        return nos
+
+    def ligado(self, nome: str, *idents: str | None) -> bool:
+        for ident in idents:
+            for no in self.cadeia(ident):
+                valor = _ligado(no.find(_W + "rPr"), nome)
+                if valor is not None:
+                    return valor
+        return bool(_ligado(self._base_r, nome))
+
+    def valor(self, nome: str, *idents: str | None) -> str | None:
+        for ident in idents:
+            for no in self.cadeia(ident):
+                valor = _valor(no.find(_W + "rPr"), nome)
+                if valor is not None:
+                    return valor
+        return _valor(self._base_r, nome)
+
+    def medida(self, props: ElementTree.Element | None, ident: str | None, *nomes: str) -> int:
+        for origem in (props, *(no.find(_W + "pPr") for no in self.cadeia(ident)), self._base_p):
+            valor = _medida(origem, *nomes)
+            if valor is not None:
+                return valor
+        return 0
+
+    def numerado(self, ident: str | None) -> bool:
+        for no in self.cadeia(ident):
+            num = no.find(f"{_W}pPr/{_W}numPr")
+            if num is not None:
+                return _num_ativo(num)
+        return False
+
+
+def _num_ativo(num: ElementTree.Element) -> bool:
+    ident = num.find(_W + "numId")
+    return ident is None or ident.get(_W + "val") != "0"
+
+
+def _valor(props: ElementTree.Element | None, nome: str) -> str | None:
+    no = props.find(_W + nome) if props is not None else None
+    return no.get(_W + "val") if no is not None else None
+
+
+_PROIBIDOS = {
+    "ins": "alteração controlada pendente",
+    "del": "alteração controlada pendente",
+    "moveFrom": "alteração controlada pendente",
+    "moveTo": "alteração controlada pendente",
+    "rPrChange": "alteração controlada pendente",
+    "pPrChange": "alteração controlada pendente",
+    "tbl": "tabela",
+    "footnoteReference": "nota de rodapé",
+    "endnoteReference": "nota de fim",
+    "txbxContent": "caixa de texto",
+    "fldSimple": "campo automático",
+    "fldChar": "campo automático",
+    "instrText": "campo automático",
+    "sym": "símbolo especial do Word",
+    "object": "objeto incorporado",
+    "altChunk": "conteúdo incorporado",
+}
+# Sem texto próprio: não mudam o que aparece na página.
+_NEUTROS = frozenset(_W + n for n in (
+    "pPr", "rPr", "sectPr", "sdtPr", "sdtEndPr", "smartTagPr", "proofErr", "bookmarkStart", "bookmarkEnd",
+    "commentRangeStart", "commentRangeEnd", "commentReference", "annotationRef", "permStart", "permEnd",
+    "lastRenderedPageBreak", "softHyphen",
+))
+_ENVELOPES = frozenset(_W + n for n in ("hyperlink", "sdt", "sdtContent", "smartTag"))
+
+
+def _recusar_o_que_mudaria_o_texto(raiz: ElementTree.Element) -> None:
+    for no in raiz.iter():
+        nome = no.tag[len(_W):] if isinstance(no.tag, str) and no.tag.startswith(_W) else ""
+        if nome in _PROIBIDOS:
+            raise MinutaInvalida(f"A minuta tem {_PROIBIDOS[nome]}. Resolva no Word ou insira à mão.")
+
+
+def _filhos(no: ElementTree.Element, alvo: str):
+    """Filhos `alvo`, entrando só nos envelopes conhecidos. Elemento desconhecido = falha."""
+    for filho in no:
+        if filho.tag == _W + alvo:
+            yield filho
+        elif filho.tag in _ENVELOPES:
+            yield from _filhos(filho, alvo)
+        elif filho.tag not in _NEUTROS:
+            raise MinutaInvalida("A minuta tem um elemento do Word que não sei copiar sem risco. Insira à mão.")
+
+
+def _texto_do_trecho(no: ElementTree.Element) -> str:
+    partes = []
+    for filho in no:
+        if filho.tag == _W + "t":
+            partes.append((filho.text or "").replace("\n", " "))
+        elif filho.tag in (_W + "tab", _W + "ptab"):
+            partes.append(" ")
+        elif filho.tag in (_W + "br", _W + "cr"):
+            partes.append(" " if filho.get(_W + "type") in ("page", "column") else "\n")
+        elif filho.tag == _W + "noBreakHyphen":
+            partes.append("-")
+        elif filho.tag in (_W + "drawing", _W + "pict"):
+            partes.append(IMAGEM)
+        elif filho.tag == _MC + "AlternateContent":
+            escolha = filho.find(_MC + "Choice")
+            dentro = list(escolha) if escolha is not None else []
+            if len(dentro) != 1 or dentro[0].tag != _W + "drawing":
+                raise MinutaInvalida("A minuta tem símbolo ou forma especial do Word. Insira à mão.")
+            partes.append(IMAGEM)
+        elif filho.tag not in _NEUTROS:
+            raise MinutaInvalida("A minuta tem um elemento do Word que não sei copiar sem risco. Insira à mão.")
+    return "".join(partes)
+
+
+def _paragrafo(no: ElementTree.Element, estilos: _Estilos) -> Paragrafo:
+    props = no.find(_W + "pPr")
+    estilo = _valor(props, "pStyle") or estilos.padrao
+    trechos: list[Trecho] = []
+    realce = False
+    for trecho in _filhos(no, "r"):
+        texto = _INVISIVEIS.sub("", _texto_do_trecho(trecho))
+        if not texto:
+            continue
+        rpr = trecho.find(_W + "rPr")
+        proprio = _valor(rpr, "rStyle")
+
+        def tem(nome: str) -> bool:
+            direto = _ligado(rpr, nome)
+            return estilos.ligado(nome, proprio, estilo) if direto is None else direto
+
+        if texto.strip():
+            if tem("vanish") or tem("specVanish"):
+                raise MinutaInvalida("A minuta tem texto oculto. Confira no Word.")
+            if tem("strike") or tem("dstrike"):
+                raise MinutaInvalida("A minuta tem texto riscado. Confira no Word se ele deve sair.")
+            if tem("smallCaps"):
+                raise MinutaInvalida("A minuta tem versalete (maiúsculas pequenas). Troque no Word ou insira à mão.")
+            cor = (_valor(rpr, "color") or estilos.valor("color", proprio, estilo) or "auto").lower()
+            fundo = (_valor(rpr, "highlight") or "none").lower()
+            realce = realce or cor not in ("auto", "000000") or fundo != "none"
+        if tem("caps"):
+            texto = IMAGEM.join(p.upper() for p in texto.split(IMAGEM))
+        vertical = _valor(rpr, "vertAlign") or estilos.valor("vertAlign", proprio, estilo)
+        novo = Trecho(
+            texto,
+            negrito=tem("b"),
+            italico=tem("i"),
+            sublinhado=(_valor(rpr, "u") or estilos.valor("u", proprio, estilo) or "none") != "none",
+            posicao={"superscript": "sup", "subscript": "sub"}.get(vertical or "", ""),
+        )
+        if trechos and replace(trechos[-1], texto="") == replace(novo, texto=""):
+            trechos[-1] = replace(novo, texto=trechos[-1].texto + texto)
+        else:
+            trechos.append(novo)
+    num = props.find(_W + "numPr") if props is not None else None
+    numerado = _num_ativo(num) if num is not None else estilos.numerado(estilo)
+    if numerado and any(t.texto.strip() for t in trechos):
+        raise MinutaInvalida("A minuta tem numeração automática do Word, que se perde ao colar. Digite o número como texto.")
+    recuo = estilos.medida(props, estilo, "left", "start") - estilos.medida(props, estilo, "hanging")
+    comentario = next(no.iter(_W + "commentReference"), None) is not None
+    return Paragrafo(tuple(trechos), recuo, realce, comentario)
+
+
+def ler_docx(caminho: Path) -> list[Paragrafo]:
+    try:
+        with zipfile.ZipFile(caminho) as pacote:
+            documento = _xml(pacote, "word/document.xml")
+            estilos = _Estilos(_xml(pacote, "word/styles.xml"))
+    except (OSError, zipfile.BadZipFile, ElementTree.ParseError) as erro:
+        raise MinutaInvalida("Não foi possível ler o arquivo Word.") from erro
+    if documento is None:
+        raise MinutaInvalida("O arquivo não é um documento do Word.")
+    corpo = documento.find(_W + "body")
+    if corpo is None:
+        raise MinutaInvalida("O arquivo não é um documento do Word.")
+    _recusar_o_que_mudaria_o_texto(corpo)
+    return [_paragrafo(no, estilos) for no in _filhos(corpo, "p")]
+
+
+# --- partes do voto ---
+
+
+def _sem_acento(texto: str) -> str:
+    base = unicodedata.normalize("NFD", limpar(texto).upper())
+    return "".join(c for c in base if not unicodedata.combining(c))
+
+
+def dividir(paragrafos: list[Paragrafo]) -> Voto:
+    """Separa ementa, "Vistos", relatório e fundamentação pelos marcadores XXX."""
+    textos = [_sem_acento(p.texto) for p in paragrafos]
+    posicoes = []
+    for marcador in MARCADORES:
+        achados = [i for i, t in enumerate(textos) if t == marcador]
+        if len(achados) != 1 or sum(marcador in t for t in textos) != 1:
+            raise MinutaInvalida(f"O marcador \"{marcador}\" deveria aparecer uma vez, sozinho na linha.")
+        posicoes.append(achados[0])
+    if posicoes != sorted(posicoes):
+        raise MinutaInvalida("Os marcadores XXX estão fora de ordem.")
+    ini_e, fim_e, ini_r, fim_r, ini_f, fim_f = posicoes
+
+    def entre(a: int, b: int) -> tuple[Paragrafo, ...]:
+        return tuple(p for p in paragrafos[a + 1 : b] if not p.vazio)
+
+    if entre(fim_r, ini_f):
+        raise MinutaInvalida("Há texto entre o fim do relatório e o início da fundamentação.")
+    voto = Voto(entre(ini_e, fim_e), entre(fim_e, ini_r), entre(ini_r, fim_r), entre(ini_f, fim_f), entre(-1, ini_e), entre(fim_f, len(paragrafos)))
+    for nome, parte in voto.partes().items():
+        if not parte:
+            raise MinutaInvalida(f"A parte \"{nome}\" está vazia.")
+    if not _sem_acento(voto.vistos[0].texto).startswith("VISTOS"):
+        raise MinutaInvalida("O parágrafo depois da ementa não começa com \"Vistos\".")
+    return voto
+
+
+def e_citacao(paragrafo: Paragrafo) -> bool:
+    return paragrafo.recuo >= RECUO_CITACAO
+
+
+def para_html(paragrafos: tuple[Paragrafo, ...], citacoes: bool = True) -> str:
+    """HTML simples. `data-papel` diz onde aplicar o estilo "Citação" (nunca na ementa: `citacoes=False`)."""
+    linhas = []
+    for p in paragrafos:
+        corpo = ""
+        for t in p.trechos:
+            pedaco = html.escape(t.texto, quote=False).replace("\n", "<br>")
+            for ligado, tag in ((t.posicao, t.posicao), (t.sublinhado, "u"), (t.italico, "em"), (t.negrito, "strong")):
+                if ligado and t.texto.strip():
+                    pedaco = f"<{tag}>{pedaco}</{tag}>"
+            corpo += pedaco
+        papel = "citacao" if citacoes and e_citacao(p) else "texto"
+        linhas.append(f'<p data-papel="{papel}">{corpo.strip()}</p>')
+    # Só ASCII (acento vira entidade): o Set-Clipboard -AsHtml do PowerShell 5.1 estraga acento em UTF-8.
+    return "\n".join(linhas).encode("ascii", "xmlcharrefreplace").decode("ascii")
+
+
+# --- conferência ---
+
+
+@dataclass(frozen=True)
+class Diferenca:
+    parte: str
+    linha: int  # linha com texto, contada a partir de 1 dentro da parte
+    esperado: str
+    achado: str
+
+
+_RESERVADO = re.compile(r"XXX RESERVADO SISTEMA - [A-Z ]+ XXX")
+
+
+def _sobra_no_fim(depois: tuple[Paragrafo, ...], relator: str) -> bool:
+    """Depois do último marcador só cabem as linhas do sistema e a assinatura (nome e cargo)."""
+    livres = [t for t in (_sem_acento(p.texto) for p in depois) if not _RESERVADO.fullmatch(t)]
+    nome = _sem_acento(relator)
+    return not nome or livres not in ([nome, "DESEMBARGADORA"], [nome, "DESEMBARGADOR"])
+
+
+def comparar(voto: Voto, texto_do_projudi: str, processo: str, imagens: int, relator: str) -> list[Diferenca]:
+    """Compara linha a linha. Só ignora linhas vazias, espaços repetidos e caracteres invisíveis.
+
+    Confere também o número do processo no cabeçalho, o que vem depois do último marcador e a
+    quantidade de imagens inseridas entre os marcadores.
+    """
+    paragrafos = [Paragrafo((Trecho(x),)) for x in map(limpar, texto_do_projudi.splitlines()) if x]
+    projudi = dividir(paragrafos)
+    diferencas = []
+    if not cita_so_o_processo(processo, projudi.antes):
+        diferencas.append(Diferenca("cabeçalho (número do processo)", 1, "", ""))
+    for nome, parte in voto.partes().items():
+        esperado = [x for p in parte for x in p.linhas]
+        achado = [p.texto for p in projudi.partes()[nome]]  # sobra de "[[IMAGEM]]" também é diferença
+        for i in range(max(len(esperado), len(achado))):
+            a = esperado[i] if i < len(esperado) else ""
+            b = achado[i] if i < len(achado) else ""
+            if a != b:
+                diferencas.append(Diferenca(nome, i + 1, a, b))
+                break
+    if _sobra_no_fim(projudi.depois, relator):
+        diferencas.append(Diferenca("fim (assinatura ou texto a mais)", 1, "", ""))
+    if imagens != voto.imagens:
+        diferencas.append(Diferenca("imagens", 1, str(voto.imagens), str(imagens)))
+    return diferencas
+
+
+def _igual(curto: str, achado: tuple[str, str, str, str]) -> bool:
+    a = _NUMERO_CURTO.fullmatch(limpar(curto))
+    numero, digito, ano, tribunal = achado
+    return bool(a) and tribunal == _TJPR and (int(a[1]), a[2], a[3]) == (int(numero), digito, ano)
+
+
+def mesmo_processo(curto: str, completo: str) -> bool:
+    """O número curto da planilha é exatamente o do CNJ (sem os zeros), nunca só um pedaço dele."""
+    achados = _NUMERO_CNJ.findall(completo)
+    return len(achados) == 1 and _igual(curto, achados[0])
+
+
+def cita_so_o_processo(curto: str, paragrafos: tuple[Paragrafo, ...]) -> bool:
+    """Há número de processo nesses parágrafos e todos são o do `curto`."""
+    achados = [n for p in paragrafos for n in _NUMERO_CNJ.findall(p.texto)]
+    return bool(achados) and all(_igual(curto, n) for n in achados)
+
+
+# --- resultado (sugestão; o usuário confirma sempre) ---
+
+_RECURSO = r"(?:apelacao(?: civel)?|agravo de instrumento|agravo interno|recurso(?: de apelacao)?)(?: conhecid[oa] e)?"
+_ED = r"embargos de declaracao(?: conhecidos e)?"
+# Frase inteira, de lista fechada: qualquer outra redação fica sem sugestão.
+_RESULTADOS = (
+    (re.compile(rf"{_RECURSO} (?:desprovid[oa]|nao provid[oa])"), (239, "Não provimento")),
+    (re.compile(rf"{_RECURSO} (?:parcialmente provid[oa]|provid[oa] em parte)"), (238, "Provimento em parte")),
+    (re.compile(rf"{_RECURSO} provid[oa]"), (237, "Provimento")),
+    (re.compile(rf"{_ED} (?:parcialmente acolhidos|acolhidos em parte)"), (871, "Acolhimento em parte de Embargos de Declaração")),
+)
+_FALA_DE_RESULTADO = re.compile(r"\b(?:des)?(?:provid[oa]s?|acolhid[oa]s?|conhecid[oa]s?)\b|\b(?:rejeitad|prejudicad|improvid)[oa]s?\b|\b(?:des|im)?provimento\b")
+
+
+def sugerir_movimento(voto: Voto) -> tuple[int, str] | None:
+    """Sugere o "Tipo Movimento" pela última linha da ementa. None = procurar no Projudi e perguntar.
+
+    Só cobre os códigos que o usuário informou em 2026-12-27.
+    """
+    linhas = [_sem_acento(x).lower().rstrip(". ") for p in voto.ementa for x in p.linhas]
+    if not linhas or any(_FALA_DE_RESULTADO.search(x) for x in linhas[:-1]):
+        return None  # mais de um resultado na ementa
+    return next((r for padrao, r in _RESULTADOS if padrao.fullmatch(linhas[-1])), None)
