@@ -18,6 +18,10 @@ def p(texto="", ppr="", rpr="", extra=""):
 
 
 CURTO = "1234-56.2026"
+RELATORA = "Fulana F. Tal"
+TOPO = [f"Autos nº. {CNJ}", f"Recurso:\t{CNJ} Ap", "1. Parte Fictícia Ltda."]  # nome que começa com "1."
+DATA = "Curitiba, 28 de dezembro de 2026."
+MODELO = "\n".join([*TOPO, "XXXXXXXXXX INSIRA O TEXTO AQUI XXXXXXXXXX", DATA, "Desembargadora Fulana F. Tal", "Magistrada"])
 CITACAO = '<w:ind w:left="2268"/>'
 
 
@@ -67,7 +71,7 @@ def texto_projudi(voto):
 
 
 def comparar(voto, texto, imagens=0):
-    return v.comparar(voto, texto, CURTO, imagens, "Fulana F. Tal")
+    return v.comparar(voto, texto, CURTO, imagens, RELATORA, MODELO)
 
 
 def test_separa_partes_e_citacao(tmp_path):
@@ -282,11 +286,11 @@ def corpo_despacho(*itens):
 
 def despacho(tmp_path, *itens, numeracao=None):
     itens = itens or (p("1. Retifique-se a autuação fictícia."), p(), p("2. Intimem-se."))
-    return v.separar_decisao(v.ler_docx(docx(tmp_path, corpo_despacho(*itens), numeracao=numeracao)))
+    return v.separar_decisao(v.ler_docx(docx(tmp_path, corpo_despacho(*itens), numeracao=numeracao)), RELATORA)
 
 
-def editor(decisao, fim=("Curitiba, 28 de dezembro de 2026.", "Fulana F. Tal", "Desembargadora")):
-    return "\n".join([f"Autos nº. {CNJ}", f"Recurso:\t{CNJ} Ap", "Parte Fictícia Ltda.", "", *(x.texto for x in decisao.corpo), "", *fim])
+def editor(decisao, fim=(DATA, RELATORA, "Desembargadora")):
+    return "\n".join([*TOPO, "", *(x.texto for x in decisao.corpo), "", *fim])
 
 
 def test_decisao_vai_do_item_1_ate_antes_da_assinatura(tmp_path):
@@ -299,7 +303,7 @@ def test_decisao_vai_do_item_1_ate_antes_da_assinatura(tmp_path):
 def test_decisao_sem_assinatura_ou_com_data(tmp_path):
     titulo, item = p(f"Agravo fictício nº {CNJ} AI"), p("1. Não conheço do recurso fictício.")
     for fim in ([], [p("Curitiba, 1º de março de 2026."), p("Fulana F. Tal"), p("Desembargadora")]):
-        d = v.separar_decisao(v.ler_docx(docx(tmp_path, [titulo, item, *fim])))
+        d = v.separar_decisao(v.ler_docx(docx(tmp_path, [titulo, item, *fim])), RELATORA)
         assert [x.texto for x in d.corpo] == ["1. Não conheço do recurso fictício."]
 
 
@@ -340,7 +344,10 @@ def test_decisao_aponta_diferencas(tmp_path):
     assert partes(certo.replace("\nDesembargadora", "\nMagistrada")) == ["fim"]
     assert partes(certo + "\nSobra.") == ["fim"]
     assert partes(certo, 1) == ["imagens"]
-    for ruim in (certo + "\nXXXXXXXXXX INSIRA O TEXTO AQUI XXXXXXXXXX", certo.replace("Curitiba", "Londrina")):
+    assert partes(certo.replace("1. Retifique", "Texto velho.\n1. Retifique")) == ["texto"]
+    assert partes(certo.replace("Autos", "Texto velho.\nAutos"))[0] == "cabeçalho"
+    assert partes(certo.replace(DATA, f"{DATA}\n{RELATORA}\nDesembargadora\n{DATA}")) == ["texto"]
+    for ruim in (certo.replace("1. Retifique", "XXXXXXXXXX\n1. Retifique"), certo.replace("Curitiba", "Londrina")):
         with pytest.raises(v.MinutaInvalida):
             comparar(d, ruim)
 
@@ -351,6 +358,13 @@ def test_decisao_aponta_diferencas(tmp_path):
     ("1. Converto o julgamento em diligência.", None),
     ("1. Determino o sobrestamento do recurso.", None),
     ("1. Suspendo o processo.", None),
+    ("1. Determino a suspensão dos autos até o julgamento do Tema 1.", None),
+    ("1. Aguarde-se o julgamento do Tema 1.", None),
+    ("1. Declaro minha suspeição.", None),
+    ("1. Remetam-se os autos ao Juízo competente.", None),
+    ("1. Defiro o pedido de efeito suspensivo.", None),
+    ("1. Não conheço do recurso.", None),
+    ("1. Intimem-se. Diligências necessárias.", 11010),
 ])
 def test_movimento_do_despacho(tmp_path, texto, codigo):
     sugestao = v.sugerir_movimento_despacho(despacho(tmp_path, p(texto)))
@@ -362,12 +376,42 @@ def test_linha_de_comando_da_decisao(tmp_path, capsys):
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     minuta, pasta = docx(tmp_path, corpo_despacho(p("1. Intimem-se."))), tmp_path / "saida"
-    alvo = ["--processo", CURTO, "--tipo"]
+    alvo = ["--processo", CURTO, "--relator", RELATORA, "--tipo"]
     assert script.main(["preparar", str(minuta), *alvo, "despacho"], pasta) == 0
     assert "11010" in capsys.readouterr().out and [a.name for a in pasta.iterdir()] == ["texto.html"]
     assert script.main(["preparar", str(minuta), *alvo, "monocratica"], pasta) == 0
     assert "movimento sugerido: nenhum" in capsys.readouterr().out
     assert script.main(["preparar", str(minuta), *alvo, "voto"], pasta) == 1
     texto = pasta / "projudi.txt"
-    texto.write_text(editor(v.separar_decisao(v.ler_docx(minuta))), encoding="utf-8")
-    assert script.main(["conferir", str(minuta), str(texto), *alvo, "despacho", "--imagens", "0", "--relator", "Fulana F. Tal"], pasta) == 0
+    texto.write_text(editor(v.separar_decisao(v.ler_docx(minuta), RELATORA)), encoding="utf-8")
+    modelo = pasta / "modelo.txt"
+    modelo.write_text(MODELO, encoding="utf-8")
+    conferir = ["conferir", str(minuta), str(texto), *alvo, "despacho", "--imagens", "0"]
+    assert script.main([*conferir, "--modelo", str(modelo)], pasta) == 0
+    texto.write_text(editor(v.separar_decisao(v.ler_docx(minuta), RELATORA)), encoding="utf-8")
+    assert script.main(conferir, pasta) == 1  # sem o modelo não dá para conferir o cabeçalho
+    assert script.main(["preparar", str(minuta), "--processo", CURTO, "--tipo", "despacho"], pasta) == 1  # sem o nome
+
+
+@pytest.mark.parametrize("fim", [
+    ["Fulana F. Tal", "Desembargadora Relatora"],
+    ["Fulana F. Tal", "Relatora"],
+    ["Fulana F. Tal", "Juíza Substituta em Segundo Grau"],
+    [DATA, "Fulana F. Tal"],
+    ["Curitiba, data da assinatura digital.", "Fulana F. Tal", "Desembargadora"],
+    ["Curitiba/PR, 28 de dezembro de 2026.", "Fulana F. Tal", "Desembargadora"],
+    ["Curitiba, 28/12/2026.", "Fulana F. Tal", "Desembargadora"],
+    ["Assinado digitalmente por certificado", "Fulana F. Tal", "Desembargadora"],
+    ["Oficie ao banco e intimem as partes.", "Desembargadora"],  # sem o nome: não some com a ordem
+    ["Beltrana de Tal", "Desembargadora"],
+])
+def test_assinatura_fora_do_padrao_para(tmp_path, fim):
+    corpo = [p(f"Apelação fictícia nº {CNJ} Ap"), p("1. Retifique-se."), *map(p, fim)]
+    with pytest.raises(v.MinutaInvalida):
+        v.separar_decisao(v.ler_docx(docx(tmp_path, corpo)), RELATORA)
+
+
+def test_nome_e_cargo_no_mesmo_paragrafo_para(tmp_path):
+    corpo = [p(f"Apelação nº {CNJ}"), p("1. Retifique-se."), p(RELATORA, extra="<w:br/><w:t>Desembargadora</w:t>")]
+    with pytest.raises(v.MinutaInvalida):
+        v.separar_decisao(v.ler_docx(docx(tmp_path, corpo)), RELATORA)

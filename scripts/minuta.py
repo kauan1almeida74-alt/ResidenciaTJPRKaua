@@ -2,6 +2,7 @@
 
     .venv\\Scripts\\python.exe scripts/minuta.py preparar saidas/minuta/minuta.docx --tipo voto --processo <número curto>
     .venv\\Scripts\\python.exe scripts/minuta.py conferir saidas/minuta/minuta.docx saidas/minuta/projudi.txt --tipo voto --processo <número curto> --imagens 0 --relator "<nome sem o cargo>"
+    (monocrática e despacho: `preparar` também pede --relator, e `conferir` pede --modelo saidas/minuta/modelo.txt)
     .venv\\Scripts\\python.exe scripts/minuta.py numero <curto> <completo>
     .venv\\Scripts\\python.exe scripts/minuta.py limpar
 
@@ -24,19 +25,19 @@ PASTA = RAIZ / "saidas" / "minuta"
 TIPOS = ("voto", "monocratica", "despacho")
 
 
-def _ler(minuta: Path, processo: str, tipo: str) -> v.Voto | v.Decisao:
+def _ler(minuta: Path, processo: str, tipo: str, relator: str) -> v.Voto | v.Decisao:
     paragrafos = v.ler_docx(minuta)
-    lida = v.dividir(paragrafos) if tipo == "voto" else v.separar_decisao(paragrafos)
+    lida = v.dividir(paragrafos) if tipo == "voto" else v.separar_decisao(paragrafos, relator)
     if not v.cita_so_o_processo(processo, lida.antes + (lida.vistos if isinstance(lida, v.Voto) else ())):
         raise v.MinutaInvalida("O número no título da minuta (ou no \"Vistos\") não é só o do processo informado.")
     return lida
 
 
-def _preparar(minuta: Path, processo: str, tipo: str, pasta: Path) -> int:
+def _preparar(minuta: Path, processo: str, tipo: str, relator: str, pasta: Path) -> int:
     pasta.mkdir(parents=True, exist_ok=True)
     for velho in [*pasta.glob("*.html"), *pasta.glob("*.txt")]:  # nunca sobra texto do processo anterior
         velho.unlink()
-    voto = _ler(minuta, processo, tipo)
+    voto = _ler(minuta, processo, tipo, relator)
     for nome, parte in voto.partes().items():
         citacoes = nome in ("relatorio", "fundamentacao", "texto")
         (pasta / f"{nome}.html").write_text(v.para_html(parte, citacoes), encoding="ascii")
@@ -47,6 +48,8 @@ def _preparar(minuta: Path, processo: str, tipo: str, pasta: Path) -> int:
         print(f"fora da colagem: {len(voto.antes)} linha(s) antes do item 1 e {len(voto.depois)} de data e assinatura")
         if len(voto.antes) > 1:
             print("PERGUNTE: há mais que o título antes do item \"1.\", e isso não será colado.")
+        if not voto.depois:
+            print("PERGUNTE: a minuta não tem data nem assinatura no fim; confira se o texto está completo.")
     elif voto.depois:
         print(f"PERGUNTE: há {len(voto.depois)} parágrafo(s) depois de FIM FUNDAMENTACAO, que não serão colados.")
     if any(p.realce for p in todos):
@@ -63,10 +66,11 @@ def _em_volta(a: str, b: str, margem: int) -> tuple[str, str]:
     return a[max(0, i - margem) : i + margem], b[max(0, i - margem) : i + margem]
 
 
-def _conferir(minuta: Path, texto: Path, processo: str, tipo: str, imagens: int, relator: str, pasta: Path) -> int:
+def _conferir(minuta: Path, texto: Path, processo: str, tipo: str, imagens: int, relator: str, modelo: Path | None, pasta: Path) -> int:
+    vazio = modelo.read_text(encoding="utf-8-sig") if modelo else ""
     conteudo = texto.read_text(encoding="utf-8-sig")
     texto.unlink()  # cada conferência exige uma captura nova
-    diferencas = v.comparar(_ler(minuta, processo, tipo), conteudo, processo, imagens, relator)
+    diferencas = v.comparar(_ler(minuta, processo, tipo, relator), conteudo, processo, imagens, relator, vazio)
     if not diferencas:
         print("IGUAL: texto, processo, assinatura e quantidade de imagens conferem com a minuta.")
         return 0
@@ -102,9 +106,10 @@ def main(argumentos: list[str] | None = None, pasta: Path = PASTA) -> int:
     conferir.add_argument("minuta", type=Path)
     conferir.add_argument("texto", type=Path)
     conferir.add_argument("--imagens", type=int, required=True)
-    conferir.add_argument("--relator", required=True, help="nome da assinatura, sem o cargo")
+    conferir.add_argument("--modelo", type=Path, help="texto do editor antes de colar (monocrática e despacho)")
     for acao in (preparar, conferir):
         acao.add_argument("--processo", required=True)
+        acao.add_argument("--relator", default="", help="nome da assinatura, sem o cargo")
         acao.add_argument("--tipo", choices=TIPOS, required=True)
     numero = acoes.add_parser("numero")
     numero.add_argument("curto")
@@ -113,9 +118,9 @@ def main(argumentos: list[str] | None = None, pasta: Path = PASTA) -> int:
     a = leitor.parse_args(argumentos)
     try:
         if a.acao == "preparar":
-            return _preparar(a.minuta, a.processo, a.tipo, pasta)
+            return _preparar(a.minuta, a.processo, a.tipo, a.relator, pasta)
         if a.acao == "conferir":
-            return _conferir(a.minuta, a.texto, a.processo, a.tipo, a.imagens, a.relator, pasta)
+            return _conferir(a.minuta, a.texto, a.processo, a.tipo, a.imagens, a.relator, a.modelo, pasta)
         if a.acao == "limpar":
             return _limpar(pasta)
         certo = v.mesmo_processo(a.curto, a.completo)

@@ -47,7 +47,7 @@ Dados em `config/acessos.local.json`: links das etapas `planilha-gabinete`, `sha
 ## 3. Preparar o texto
 
 1. Baixe a minuta de PROJUDI > 10ª Câmara. O Playwright salva o download em `.playwright-mcp/`: **mova** (não copie) para `saidas/minuta/minuta.docx`.
-2. Rode `.venv\Scripts\python.exe scripts/minuta.py preparar saidas/minuta/minuta.docx --tipo <voto|monocratica|despacho> --processo "<coluna C>"`. Ele confere o número na minuta, conta citações e imagens e sugere o movimento. No voto, grava `ementa.html`, `vistos.html`, `relatorio.html` e `fundamentacao.html`; nos outros, só `texto.html`, do item "1." até antes da data e da assinatura. Cada linha `PERGUNTE:` vai para o usuário antes de seguir.
+2. Rode `.venv\Scripts\python.exe scripts/minuta.py preparar saidas/minuta/minuta.docx --tipo <voto|monocratica|despacho> --processo "<coluna C>" --relator "<nome da Desembargadora como em Assessorado, no alto do Projudi, sem o cargo>"`. Ele confere o número e a assinatura da minuta, conta citações e imagens e sugere o movimento. No voto, grava `ementa.html`, `vistos.html`, `relatorio.html` e `fundamentacao.html`; nos outros, só `texto.html`, do item "1." até antes da data e da assinatura. Cada linha `PERGUNTE:` vai para o usuário antes de seguir.
 
 ## 4. Abrir a pré-análise no Projudi
 
@@ -85,15 +85,17 @@ Depois confira:
 
 1. Olhe a tabela "Arquivos". Se já houver arquivo (por exemplo, `online.html`), pare e pergunte: não crie um segundo nem apague o que está lá.
 2. Em "Tipo de Documento", marque "Julgamento Monocrático" ou "Despacho" (este costuma vir marcado). Confira que "Tipo do Arquivo" ficou "Decisão Monocrática" ou "Despacho" e que "Forma de Inclusão" é "Digitar Texto".
-3. Em "Modelo", escolha "Documento em Branco (Juiz)" e clique em "Digitar Texto". Confira que o número no alto da janela e em "Autos nº" é o do processo.
+3. Em "Modelo", escolha "Documento em Branco (Juiz)" e clique em "Digitar Texto". Confira que o número no alto da janela e em "Autos nº" é o do processo. Antes de colar, capture o texto do editor em `saidas/minuta/modelo.txt`, como na parte 5A: é a base da conferência.
 4. Selecione a linha "XXXXXXXXXX INSIRA O TEXTO AQUI XXXXXXXXXX" inteira e cole `texto.html` por cima, do mesmo jeito da parte 5A (`Set-Clipboard -AsHtml` e Control+V).
 5. Apague só os espaços cinza que sobrarem. Deixe uma linha em branco entre os dados do processo e o item "1." e uma entre os itens numerados.
 6. Assinatura, em três linhas seguidas, sem linha em branco entre elas: "Curitiba, <data>." como o modelo trouxer; o nome da Desembargadora, sem o cargo; "Desembargadora" no lugar de "Magistrada".
 7. De "Autos nº" até antes de "Curitiba": fonte Arial, tamanho 14. A data e a assinatura ficam na fonte do modelo.
 8. Do item "1." até antes de "Curitiba": "Estilo" > "Parágrafo 1" (se não pegar, "Parágrafo 2" e depois "Parágrafo 1"). Citações, imagens e borda de "Div": como na parte 5A. Confira que negrito, itálico e sublinhado continuam.
-9. Capture e confira como na parte 5A, com `--tipo monocratica` ou `--tipo despacho`. Só siga com "IGUAL".
+9. Capture e confira como na parte 5A, com `--tipo monocratica` ou `--tipo despacho` e `--modelo saidas/minuta/modelo.txt`. Só siga com "IGUAL".
 10. Clique em "Continuar". Na prévia, confira cabeçalho, recuo dos parágrafos, espaço depois de "1.", citações, imagens e assinatura. Errado: "Voltar" e corrija.
 11. Clique em "Salvar" nessa janela. Tem de aparecer "Dados da pré-análise salvos com sucesso" e um arquivo só do tipo certo na tabela. O Projudi cria sozinho o arquivo "Publicação em Diário": não mexa nele, nem em "Criar Comunicação Recursal", "Sobrestamento Parcial" e "Agrupador".
+12. Reabra o arquivo gravado pelo ícone de edição da coluna "Ação" (confira antes a dica do ícone), capture, confira de novo e saia por "Voltar", sem salvar. Essa é a conferência que vale. Se o ícone não abrir o editor, avise o usuário e peça que ele confira o PDF gravado.
+13. Ajuste pedido depois de salvar: edite esse mesmo arquivo pelo mesmo ícone e repita os itens 9 a 12. Nunca crie um segundo arquivo.
 
 ## 6. Tipo de movimento
 

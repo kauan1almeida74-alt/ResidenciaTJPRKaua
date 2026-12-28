@@ -436,12 +436,18 @@ _INICIO = re.compile(r"1\.(?!\d)")
 _DATA = re.compile(r"CURITIBA, \d{1,2}[ºO°]? DE [A-Z]+ DE \d{4}\.?")
 _CARGO = re.compile(r"DESEMBARGADORA?")
 _ASSINADO = re.compile(r"\(?(?:DOCUMENTO )?DATADO E ASSINADO (?:DIGITAL|ELETRONICA)MENTE\.?\)?\.?")
-_NOME = re.compile(r"[A-Z][A-Z. ]{4,59}")
+_CARA_DE_ASSINATURA = re.compile(r"CURITIBA\b|\(?(?:DOCUMENTO )?(?:DATADO|ASSINADO)\b|(?:DESEMBARGADOR|RELATOR|JUIZ|MAGISTRAD)A?\b")
 _A_PREENCHER = "INSIRA O TEXTO AQUI"
 
 
-def separar_decisao(paragrafos: list[Paragrafo]) -> Decisao:
-    """Decisão monocrática ou despacho: do item "1." até antes da data e da assinatura."""
+def separar_decisao(paragrafos: list[Paragrafo], relator: str) -> Decisao:
+    """Decisão monocrática ou despacho: do item "1." até antes da data e da assinatura.
+
+    O nome antes do cargo tem de ser o de `relator`; sobra de assinatura no texto para a leitura.
+    """
+    nome = _sem_acento(relator)
+    if not nome:
+        raise MinutaInvalida("Faltou o nome da assinatura.")
     cheios = [p for p in paragrafos if not p.vazio]
     textos = [_sem_acento(p.texto) for p in cheios]
     if any("XXX" in t for t in textos):
@@ -450,15 +456,20 @@ def separar_decisao(paragrafos: list[Paragrafo]) -> Decisao:
     if inicio is None:
         raise MinutaInvalida("Não achei o item \"1.\" da minuta.")
     fim = len(textos)
+    if _ASSINADO.fullmatch(textos[fim - 1]):
+        fim -= 1
     if _CARGO.fullmatch(textos[fim - 1]):
-        if not _NOME.fullmatch(textos[fim - 2]):
-            raise MinutaInvalida("Não reconheci a assinatura no fim da minuta.")
+        if textos[fim - 2] != nome:
+            raise MinutaInvalida("O nome na assinatura da minuta não é o informado.")
         fim -= 2
     while fim > inicio and (_ASSINADO.fullmatch(textos[fim - 1]) or _DATA.fullmatch(textos[fim - 1])):
         fim -= 1
     corpo = tuple(cheios[inicio:fim])
-    if not corpo or any(r.fullmatch(t) for t in textos[inicio:fim] for r in (_CARGO, _ASSINADO)):
-        raise MinutaInvalida("Há assinatura no meio da minuta. Confira se o arquivo tem um documento só.")
+    linhas = [_sem_acento(x) for p in corpo for x in p.linhas]
+    no_meio = any(r.fullmatch(x) for x in linhas for r in (_CARGO, _ASSINADO))
+    no_fim = any(_CARA_DE_ASSINATURA.match(x) or (nome in x and len(x) < len(nome) + 30) for x in linhas[-4:])
+    if not corpo or no_meio or no_fim:
+        raise MinutaInvalida("Sobrou data ou assinatura no texto da minuta. Confira o fim do arquivo.")
     return Decisao(corpo, tuple(cheios[:inicio]), tuple(cheios[fim:]))
 
 
@@ -507,35 +518,51 @@ def _sobra_no_fim(depois: tuple[Paragrafo, ...], relator: str) -> bool:
     return not nome or livres not in ([nome, "DESEMBARGADORA"], [nome, "DESEMBARGADOR"])
 
 
-def _decisao_no_projudi(paragrafos: list[Paragrafo], relator: str) -> tuple[Decisao, bool]:
-    """Texto do editor (modelo "Juiz") e se o fim é só data, nome e cargo, uma vez cada."""
-    textos = [_sem_acento(p.texto) for p in paragrafos]
-    if any(_A_PREENCHER in t for t in textos):
-        raise MinutaInvalida("O texto \"INSIRA O TEXTO AQUI\" do modelo ainda está no editor.")
-    inicio = next((i for i, t in enumerate(textos) if _INICIO.match(t)), None)
-    fim = next((i for i in range(len(textos) - 1, -1, -1) if _DATA.fullmatch(textos[i])), None)
-    if inicio is None or fim is None or fim <= inicio:
-        raise MinutaInvalida("Não achei no editor o item \"1.\" seguido da data.")
+def _linhas(texto: str) -> list[str]:
+    return [x for x in map(limpar, texto.splitlines()) if x]
+
+
+def _decisao_no_projudi(texto: str, modelo: str, relator: str) -> tuple[Decisao, bool, bool]:
+    """Texto do editor, separado com a ajuda do modelo vazio, capturado antes de colar.
+
+    Devolve também se o cabeçalho é o do modelo e se o fim é só data, nome e cargo.
+    """
+    linhas, base = _linhas(texto), _linhas(modelo)
+    lugar = [i for i, x in enumerate(base) if _A_PREENCHER in _sem_acento(x)]
+    if len(lugar) != 1 or len(base) < lugar[0] + 2 or not _DATA.fullmatch(_sem_acento(base[lugar[0] + 1])):
+        raise MinutaInvalida("A captura do modelo vazio não está como o esperado.")
+    if any("XXX" in _sem_acento(x) for x in linhas):
+        raise MinutaInvalida("Ainda há resto de \"XXX INSIRA O TEXTO AQUI XXX\" no editor.")
+    topo, data = lugar[0], base[lugar[0] + 1]
+    fim = next((i for i in range(len(linhas) - 1, topo - 1, -1) if linhas[i] == data), None)
+    if fim is None:
+        raise MinutaInvalida("Não achei no editor a data do modelo.")
+    partes = [tuple(Paragrafo((Trecho(x),)) for x in p) for p in (linhas[topo:fim], linhas[:topo], linhas[fim:])]
+    assinatura = [_sem_acento(x) for x in linhas[fim + 1 :]]
     nome = _sem_acento(relator)
-    certo = bool(nome) and textos[fim + 1 :] in ([nome, "DESEMBARGADORA"], [nome, "DESEMBARGADOR"])
-    return Decisao(tuple(paragrafos[inicio:fim]), tuple(paragrafos[:inicio]), tuple(paragrafos[fim:])), certo
+    fim_certo = bool(nome) and assinatura in ([nome, "DESEMBARGADORA"], [nome, "DESEMBARGADOR"])
+    return Decisao(*partes), linhas[:topo] == base[:topo], fim_certo
 
 
-def comparar(voto: Voto | Decisao, texto_do_projudi: str, processo: str, imagens: int, relator: str) -> list[Diferenca]:
+def comparar(
+    voto: Voto | Decisao, texto_do_projudi: str, processo: str, imagens: int, relator: str, modelo: str = ""
+) -> list[Diferenca]:
     """Compara linha a linha. Só ignora linhas vazias, espaços repetidos e caracteres invisíveis.
 
     Confere também o número do processo no cabeçalho, a assinatura no fim e a quantidade de imagens
-    inseridas no texto.
+    inseridas no texto. Na monocrática e no despacho, `modelo` é o texto do editor antes de colar.
     """
-    paragrafos = [Paragrafo((Trecho(x),)) for x in map(limpar, texto_do_projudi.splitlines()) if x]
+    topo_certo = True
     if isinstance(voto, Decisao):
-        projudi, fim_certo = _decisao_no_projudi(paragrafos, relator)
+        projudi, topo_certo, fim_certo = _decisao_no_projudi(texto_do_projudi, modelo, relator)
     else:
-        projudi = dividir(paragrafos)
+        projudi = dividir([Paragrafo((Trecho(x),)) for x in _linhas(texto_do_projudi)])
         fim_certo = not _sobra_no_fim(projudi.depois, relator)
     diferencas = []
     if not cita_so_o_processo(processo, projudi.antes):
         diferencas.append(Diferenca("cabeçalho (número do processo)", 1, "", ""))
+    elif not topo_certo:
+        diferencas.append(Diferenca("cabeçalho (texto a mais ou alterado antes do item 1)", 1, "", ""))
     for nome, parte in voto.partes().items():
         esperado = [x for p in parte for x in p.linhas]
         achado = [p.texto for p in projudi.partes()[nome]]  # sobra de "[[IMAGEM]]" também é diferença
@@ -596,7 +623,8 @@ def sugerir_movimento(voto: Voto) -> tuple[int, str] | None:
 
 
 _DESPACHO_ESPECIAL = re.compile(
-    r"\bdiligencia|\bsobrest|\bredistribu|\bhomolog|\bsuspen(?:do|da-se|dam-se|sao do (?:feito|processo|recurso|julgamento))\b"
+    r"\bdiligencia(?!s necessarias)|\bsobrest|\bredistribu|\bhomolog|\bsuspen(?:d|s(?!iv))|\bsuspei|\bimpedi(?:d|m)"
+    r"|\baguarde|\bremet|\bdeclin|\bconheco|\b(?:in)?defir"
 )
 
 
