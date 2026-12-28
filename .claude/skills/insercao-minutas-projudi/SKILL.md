@@ -69,14 +69,27 @@ Cole do arquivo, nunca digitando nem reescrevendo o texto. Para cada parte:
 3. Linhas em branco: 2 depois de "Relator", 2 depois de "FIM EMENTA", 1 depois do parágrafo "Vistos", 1 antes e 1 depois de cada citação.
 4. De "Autos nº" até o fim: fonte Arial, tamanho 14.
 5. Em "Estilo", nesta ordem: "Ementa" na ementa, com os marcadores; "Parágrafo 1" de "Vistos" até "RESERVADO SISTEMA - COMPOSICAO" (se não pegar, escolha "Parágrafo 2" e depois "Parágrafo 1"); "Citação" nos parágrafos com `data-papel="citacao"` nos arquivos. Confira que o negrito e o itálico do texto continuam.
-6. Imagens: o envio de arquivo pelo Playwright é bloqueado neste projeto. Onde aparecer `[[IMAGEM]]`, peça para o usuário inserir pelo ícone de imagem e ajustar a largura para 600. Não contorne o bloqueio.
+6. Imagens: o `preparar` tirou cada uma do Word para `saidas/minuta/imagem-01.png`, `imagem-02.jpg`..., e o lugar delas está marcado no texto como `[[IMAGEM 1]]`, `[[IMAGEM 2]]`. Uma por vez, na ordem:
+   a. Selecione só a marca `[[IMAGEM N]]` e clique no ícone de imagem do editor.
+   b. Na janela, use a aba de envio e escolha, com `browser_file_upload`, só o arquivo daquele número. Envie ao servidor.
+   c. Largura 600, com a proporção travada (a altura muda sozinha). Confirme e confira que a marca sumiu e que a imagem ficou no lugar dela.
+   Só envie arquivos `saidas/minuta/imagem-*` que o `preparar` acabou de criar, só no editor do Projudi e só no processo escolhido: nenhum outro arquivo e nenhum outro site. Se `browser_file_upload` for recusado, ou se o `preparar` disser que a imagem precisa ser inserida à mão, pare nessa imagem e peça para o usuário inserir. Não contorne o bloqueio.
 7. Se um parágrafo mostrar a borda azul de "Div", botão direito > "Remover Div" até sumir.
 8. Sob "RESERVADO SISTEMA - DATA SESSAO", deixe duas linhas: o nome da Desembargadora, como no campo "Relator" e sem o cargo, e "Desembargadora".
 
 Depois confira:
 
-1. Capture o texto do editor em `saidas/minuta/projudi.txt` com `browser_evaluate` no corpo do editor (`(e) => e.innerText`, `format: "string"`, com `filename`), sem trazer o texto para a conversa. Conte à parte as imagens inseridas, sem o brasão do cabeçalho.
-2. Rode `scripts/minuta.py conferir saidas/minuta/minuta.docx saidas/minuta/projudi.txt --tipo voto --processo "<coluna C>" --imagens <quantas> --relator "<nome no campo Relator, sem o cargo>"`. Só siga com "IGUAL". O script apaga a captura: cada conferência exige uma nova.
+1. Capture o texto do editor em `saidas/minuta/projudi.txt` com `browser_evaluate` no corpo do editor (`(e) => e.innerText`, `format: "string"`, com `filename`), sem trazer o texto para a conversa. Capture também as imagens, do mesmo jeito, em `saidas/minuta/imagens.json` (mesmo sem imagem na minuta: aí a lista sai vazia; o brasão do cabeçalho fica de fora):
+
+   ```js
+   (e) => JSON.stringify([...e.querySelectorAll("img")].map((img) => {
+     const d = e.ownerDocument, a = d.createRange(), b = d.createRange();
+     a.setStart(e, 0); a.setEndBefore(img); b.setStartAfter(img); b.setEnd(e, e.childNodes.length);
+     return { cabecalho: !/Autos\s+n/.test(a.toString()), antes: a.toString().slice(-1000), depois: b.toString().slice(0, 1000),
+       largura: Math.round(img.width), proporcao: img.naturalWidth / img.naturalHeight };
+   }).filter((x) => !x.cabecalho))
+   ```
+2. Rode `scripts/minuta.py conferir saidas/minuta/minuta.docx saidas/minuta/projudi.txt --tipo voto --processo "<coluna C>" --imagens saidas/minuta/imagens.json --relator "<nome no campo Relator, sem o cargo>"`. Só siga com "IGUAL". O script apaga as duas capturas: cada conferência exige novas. Ele confere a quantidade, o lugar, a proporção e a largura das imagens; o conteúdo de cada uma, confira na prévia.
 3. "Salvar e Fechar". Abra "Editar" de novo, tire as linhas em branco que o Projudi acrescenta (entre a ementa e "INICIO RELATORIO" e antes de "FIM RELATORIO" e "FIM FUNDAMENTACAO"), confira de novo e "Salvar e Fechar".
 4. Abra "Editar" mais uma vez, capture e confira o que ficou gravado, e saia por "Fechar", sem salvar. Essa é a conferência que vale.
 5. Clique em "Visualizar" e confira a prévia: cabeçalho, ementa em negrito e recuada, citações em itálico e recuadas, imagens no lugar certo e assinatura. Feche só a aba da prévia.

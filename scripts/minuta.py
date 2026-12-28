@@ -1,7 +1,7 @@
 """Prepara a minuta (voto, monocrática ou despacho) e confere o que ficou no Projudi. Só lê e grava em `saidas/` (fora do Git).
 
     .venv\\Scripts\\python.exe scripts/minuta.py preparar saidas/minuta/minuta.docx --tipo voto --processo <número curto>
-    .venv\\Scripts\\python.exe scripts/minuta.py conferir saidas/minuta/minuta.docx saidas/minuta/projudi.txt --tipo voto --processo <número curto> --imagens 0 --relator "<nome sem o cargo>"
+    .venv\\Scripts\\python.exe scripts/minuta.py conferir saidas/minuta/minuta.docx saidas/minuta/projudi.txt --tipo voto --processo <número curto> --imagens saidas/minuta/imagens.json --relator "<nome sem o cargo>"
     (monocrática e despacho: `preparar` também pede --relator, e `conferir` pede --modelo saidas/minuta/modelo.txt)
     .venv\\Scripts\\python.exe scripts/minuta.py numero <curto> <completo>
     .venv\\Scripts\\python.exe scripts/minuta.py limpar
@@ -35,14 +35,24 @@ def _ler(minuta: Path, processo: str, tipo: str, relator: str) -> v.Voto | v.Dec
 
 def _preparar(minuta: Path, processo: str, tipo: str, relator: str, pasta: Path) -> int:
     pasta.mkdir(parents=True, exist_ok=True)
-    for velho in [*pasta.glob("*.html"), pasta / "projudi.txt", pasta / "diferencas.txt"]:  # nunca sobra texto do processo anterior
+    for velho in [*pasta.glob("*.html"), *pasta.glob("imagem-*"), pasta / "imagens.json", pasta / "projudi.txt", pasta / "diferencas.txt"]:  # nunca sobra texto do processo anterior
         velho.unlink(missing_ok=True)
     voto = _ler(minuta, processo, tipo, relator)
+    figuras = [f for parte in voto.partes().values() for p in parte for f in p.figuras]
+    primeira = 1
     for nome, parte in voto.partes().items():
         citacoes = nome in ("relatorio", "fundamentacao", "texto")
-        (pasta / f"{nome}.html").write_text(v.para_html(parte, citacoes), encoding="ascii")
+        (pasta / f"{nome}.html").write_text(v.para_html(parte, citacoes, primeira), encoding="ascii")
+        primeira += sum(p.imagens for p in parte)
         print(f"{nome}: {len(parte)} parágrafo(s), {sum(map(v.e_citacao, parte)) if citacoes else 0} citação(ões)")
     print(f"imagens: {voto.imagens}")
+    for n, figura in enumerate(figuras, 1):
+        if figura.motivo:
+            print(f"PERGUNTE: a imagem {n} {figura.motivo}; o usuário precisa inserir à mão.")
+            continue
+        arquivo = f"imagem-{n:02d}.{figura.extensao}"
+        (pasta / arquivo).write_bytes(figura.dados)
+        print(f"[[IMAGEM {n}]] = {arquivo}")
     todos = [p for parte in voto.partes().values() for p in parte]
     if tipo != "voto":
         print(f"fora da colagem: {len(voto.antes)} linha(s) antes do item 1 e {len(voto.depois)} de data e assinatura")
@@ -66,13 +76,15 @@ def _em_volta(a: str, b: str, margem: int) -> tuple[str, str]:
     return a[max(0, i - margem) : i + margem], b[max(0, i - margem) : i + margem]
 
 
-def _conferir(minuta: Path, texto: Path, processo: str, tipo: str, imagens: int, relator: str, modelo: Path | None, pasta: Path) -> int:
+def _conferir(minuta: Path, texto: Path, processo: str, tipo: str, imagens: Path, relator: str, modelo: Path | None, pasta: Path) -> int:
     vazio = modelo.read_text(encoding="utf-8-sig") if modelo else ""
     conteudo = texto.read_text(encoding="utf-8-sig")
-    texto.unlink()  # cada conferência exige uma captura nova
-    diferencas = v.comparar(_ler(minuta, processo, tipo, relator), conteudo, processo, imagens, relator, vazio)
+    figuras = imagens.read_text(encoding="utf-8-sig")
+    texto.unlink()  # cada conferência exige capturas novas
+    imagens.unlink()
+    diferencas = v.comparar(_ler(minuta, processo, tipo, relator), conteudo, processo, v.ler_imagens(figuras), relator, vazio)
     if not diferencas:
-        print("IGUAL: texto, processo, assinatura e quantidade de imagens conferem com a minuta.")
+        print("IGUAL: texto, processo, assinatura e imagens conferem com a minuta.")
         return 0
     detalhe = []
     for d in diferencas:
@@ -105,7 +117,7 @@ def main(argumentos: list[str] | None = None, pasta: Path = PASTA) -> int:
     conferir = acoes.add_parser("conferir")
     conferir.add_argument("minuta", type=Path)
     conferir.add_argument("texto", type=Path)
-    conferir.add_argument("--imagens", type=int, required=True)
+    conferir.add_argument("--imagens", type=Path, required=True, help="captura das imagens do editor (JSON)")
     conferir.add_argument("--modelo", type=Path, help="texto do editor antes de colar (monocrática e despacho)")
     for acao in (preparar, conferir):
         acao.add_argument("--processo", required=True)

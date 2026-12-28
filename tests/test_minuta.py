@@ -1,6 +1,8 @@
 """Minuta (voto, monocrática e despacho): leitura do .docx, partes e conferência. Só dados fictícios, montados aqui."""
 import importlib.util
 import html
+import json
+import struct
 import zipfile
 
 import pytest
@@ -46,10 +48,16 @@ def corpo_padrao(resultado="Embargos de Declaração acolhidos em parte.", funda
     ]
 
 
-def docx(tmp_path, corpo, estilos=None, numeracao=None):
+def docx(tmp_path, corpo, estilos=None, numeracao=None, midia=None):
     caminho = tmp_path / "minuta.docx"
     with zipfile.ZipFile(caminho, "w") as z:
         z.writestr("word/document.xml", f'<w:document xmlns:w="{W}"><w:body>{"".join(corpo)}</w:body></w:document>')
+        if midia:
+            rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+            linhas = "".join(f'<Relationship Id="{k}" Type="{rel}" Target="media/{k}.bin"/>' for k in midia)
+            z.writestr("word/_rels/document.xml.rels", f"<Relationships>{linhas}</Relationships>")
+            for k, dados in midia.items():
+                z.writestr(f"word/media/{k}.bin", dados)
         if numeracao:
             z.writestr("word/numbering.xml", f'<w:numbering xmlns:w="{W}">{numeracao}</w:numbering>')
         if estilos:
@@ -70,8 +78,18 @@ def texto_projudi(voto):
     ])
 
 
-def comparar(voto, texto, imagens=0):
-    return v.comparar(voto, texto, CURTO, imagens, RELATORA, MODELO)
+def no_editor(voto, largura=600):
+    """As imagens como o editor deveria mostrá-las."""
+    achadas = []
+    for parte in voto.partes().values():
+        pedacos = "\n".join(x.texto for x in parte).split(v.IMAGEM)
+        for k, f in enumerate(f for x in parte for f in x.figuras):
+            achadas.append(v.ImagemNoEditor("".join(pedacos[: k + 1]), "".join(pedacos[k + 1 :]), largura, f.proporcao))
+    return achadas
+
+
+def comparar(voto, texto, imagens=None):
+    return v.comparar(voto, texto, CURTO, no_editor(voto) if imagens is None else imagens, RELATORA, MODELO)
 
 
 def test_separa_partes_e_citacao(tmp_path):
@@ -114,16 +132,16 @@ def test_aponta_qualquer_diferenca(tmp_path, de, para, parte):
 
 def test_imagem_nao_inserida_e_diferenca(tmp_path):
     voto = ler(tmp_path, corpo_padrao(fundamentacao=p(extra="<w:drawing/>")))
-    assert voto.imagens == 1 and "[[IMAGEM]]" in v.para_html(voto.fundamentacao)
+    assert voto.imagens == 1 and "[[IMAGEM 1]]" in v.para_html(voto.fundamentacao)
     com_marca = texto_projudi(voto)
-    assert [d.parte for d in comparar(voto, com_marca, 1)] == ["fundamentacao"]
-    assert comparar(voto, com_marca.replace("[[IMAGEM]]", ""), 1) == []
-    assert [d.parte for d in comparar(voto, com_marca.replace("[[IMAGEM]]", ""), 0)] == ["imagens"]
+    assert [d.parte for d in comparar(voto, com_marca)] == ["fundamentacao"]
+    assert comparar(voto, com_marca.replace("[[IMAGEM]]", "")) == []
+    assert [d.parte for d in comparar(voto, com_marca.replace("[[IMAGEM]]", ""), [])] == ["imagens (quantidade)"]
 
 
 def test_imagem_fica_no_lugar(tmp_path):
     r = "<w:p><w:r><w:t>antes </w:t></w:r><w:r><w:drawing/></w:r><w:r><w:t> depois</w:t></w:r></w:p>"
-    assert "antes [[IMAGEM]] depois" in v.para_html(ler(tmp_path, corpo_padrao(fundamentacao=r)).fundamentacao)
+    assert "antes [[IMAGEM 1]] depois" in v.para_html(ler(tmp_path, corpo_padrao(fundamentacao=r)).fundamentacao)
 
 
 def test_caixa_alta_sobrescrito_e_quebra(tmp_path):
@@ -251,12 +269,14 @@ def test_linha_de_comando(tmp_path, capsys):
     assert {a.stem for a in pasta.glob("*.html")} == {"ementa", "vistos", "relatorio", "fundamentacao"}
     assert "MATÉRIA FICTÍCIA" in html.unescape((pasta / "ementa.html").read_text(encoding="ascii"))
     texto = pasta / "projudi.txt"
-    conferir = ["conferir", str(minuta), str(texto), *alvo, "--imagens", "0", "--relator", "Fulana F. Tal"]
+    conferir = ["conferir", str(minuta), str(texto), *alvo, "--imagens", str(pasta / "imagens.json"), "--relator", "Fulana F. Tal"]
     certo = texto_projudi(v.dividir(v.ler_docx(minuta)))
     texto.write_text(certo, encoding="utf-8")
+    (pasta / "imagens.json").write_text("[]", encoding="utf-8")
     assert script.main(conferir, pasta) == 0
     assert script.main(conferir, pasta) == 1  # captura velha não vale duas vezes
     texto.write_text(certo.replace("EMBARGOS DE TESTE", "MBARGOS DE TESTE"), encoding="utf-8")
+    (pasta / "imagens.json").write_text("[]", encoding="utf-8")
     assert script.main(conferir, pasta) == 1
     assert "DIFERENTE em ementa" in capsys.readouterr().out
     assert script.main(["preparar", str(minuta), "--tipo", "voto", "--processo", "9-99.2026"], pasta) == 1
@@ -334,7 +354,7 @@ def test_decisao_aponta_diferencas(tmp_path):
     d = despacho(tmp_path)
     certo = editor(d)
 
-    def partes(texto, imagens=0):
+    def partes(texto, imagens=None):
         return [x.parte.split()[0] for x in comparar(d, texto, imagens)]
 
     assert partes(certo.replace("Retifique", "etifique")) == ["texto"]
@@ -343,7 +363,7 @@ def test_decisao_aponta_diferencas(tmp_path):
     assert partes(certo.replace("Fulana F. Tal", "Desembargadora Fulana F. Tal")) == ["fim"]  # modelo sem ajuste
     assert partes(certo.replace("\nDesembargadora", "\nMagistrada")) == ["fim"]
     assert partes(certo + "\nSobra.") == ["fim"]
-    assert partes(certo, 1) == ["imagens"]
+    assert partes(certo, [v.ImagemNoEditor("", "", 600, 1.0)]) == ["imagens"]
     assert partes(certo.replace("1. Retifique", "Texto velho.\n1. Retifique")) == ["texto"]
     assert partes(certo.replace("Autos", "Texto velho.\nAutos"))[0] == "cabeçalho"
     assert partes(certo.replace(DATA, f"{DATA}\n{RELATORA}\nDesembargadora\n{DATA}")) == ["texto"]
@@ -386,11 +406,13 @@ def test_linha_de_comando_da_decisao(tmp_path, capsys):
     assert script.main(["preparar", str(minuta), *alvo, "voto"], pasta) == 1
     texto = pasta / "projudi.txt"
     texto.write_text(editor(v.separar_decisao(v.ler_docx(minuta), RELATORA)), encoding="utf-8")
+    (pasta / "imagens.json").write_text("[]", encoding="utf-8")
     modelo = pasta / "modelo.txt"
     modelo.write_text(MODELO, encoding="utf-8")
-    conferir = ["conferir", str(minuta), str(texto), *alvo, "despacho", "--imagens", "0"]
+    conferir = ["conferir", str(minuta), str(texto), *alvo, "despacho", "--imagens", str(pasta / "imagens.json")]
     assert script.main([*conferir, "--modelo", str(modelo)], pasta) == 0
     texto.write_text(editor(v.separar_decisao(v.ler_docx(minuta), RELATORA)), encoding="utf-8")
+    (pasta / "imagens.json").write_text("[]", encoding="utf-8")
     assert script.main(conferir, pasta) == 1  # sem o modelo não dá para conferir o cabeçalho
     assert script.main(["preparar", str(minuta), "--processo", CURTO, "--tipo", "despacho"], pasta) == 1  # sem o nome
 
@@ -424,3 +446,98 @@ def test_data_fora_do_padrao_e_apontada(tmp_path):
     corpo = [p(f"Apelação nº {CNJ}"), p("1. Cumpra-se."), p("Data da assinatura digital."), *fim]
     assert not v.separar_decisao(v.ler_docx(docx(tmp_path, corpo)), RELATORA).tem_data
     assert despacho(tmp_path).tem_data
+
+
+# --- imagens ---
+
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def png(largura, altura):
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", largura, altura) + b"resto"
+
+
+def jpg(largura, altura):
+    return b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08" + struct.pack(">HH", altura, largura) + b"resto"
+
+
+def desenho(ident, dentro=""):
+    return f'<w:drawing><x xmlns:a="{A}" xmlns:r="{R}"><a:blip r:embed="{ident}"/>{dentro}</x></w:drawing>'
+
+
+def com_imagens(tmp_path, *itens, midia):
+    return v.separar_decisao(v.ler_docx(docx(tmp_path, corpo_despacho(*itens), midia=midia)), RELATORA)
+
+
+def duas(tmp_path):
+    itens = (p("1. Veja o primeiro documento:"), p(extra=desenho("r1")), p("Agora o segundo:"), p(extra=desenho("r2")), p("2. Intimem-se."))
+    return com_imagens(tmp_path, *itens, midia={"r1": png(800, 400), "r2": jpg(300, 600)})
+
+
+def test_extrai_as_imagens_na_ordem(tmp_path):
+    figuras = [f for x in duas(tmp_path).corpo for f in x.figuras]
+    assert [(f.extensao, f.proporcao, f.motivo) for f in figuras] == [("png", 2.0, ""), ("jpg", 0.5, "")]
+    assert figuras[0].dados == png(800, 400)
+    saida = v.para_html(duas(tmp_path).corpo, primeira_imagem=3)
+    assert saida.index("[[IMAGEM 3]]") < saida.index("segundo") < saida.index("[[IMAGEM 4]]")
+
+
+@pytest.mark.parametrize(("extra", "midia"), [
+    (desenho("r1", '<a:srcRect l="1000"/>'), {"r1": png(8, 4)}),
+    (desenho("r1", '<a:xfrm rot="5400000"/>'), {"r1": png(8, 4)}),
+    (desenho("r1", '<a:xfrm flipH="1"/>'), {"r1": png(8, 4)}),
+    (desenho("r1", '<a:blip r:embed="r1"/>'), {"r1": png(8, 4)}),
+    (desenho("r9"), {"r1": png(8, 4)}),
+    (desenho("r1"), {"r1": b"\xd7\xcd\xc6\x9a formato antigo"}),
+    ("<w:drawing/>", None),
+])
+def test_imagem_que_nao_sairia_igual_fica_para_o_usuario(tmp_path, extra, midia):
+    d = com_imagens(tmp_path, p("1. Veja:"), p(extra=extra), midia=midia)
+    assert d.imagens == 1 and d.corpo[1].figuras[0].motivo and not d.corpo[1].figuras[0].dados
+
+
+def test_corte_zero_nao_e_corte(tmp_path):
+    d = com_imagens(tmp_path, p("1. Veja:"), p(extra=desenho("r1", '<a:srcRect/><a:xfrm rot="0"/>')), midia={"r1": png(8, 4)})
+    assert not d.corpo[1].figuras[0].motivo
+
+
+def test_confere_lugar_ordem_e_largura(tmp_path):
+    d = duas(tmp_path)
+    certo = editor(d).replace(v.IMAGEM, "")
+    a, b = no_editor(d)
+    trocadas = [v.ImagemNoEditor(a.antes, a.depois, 600, b.proporcao), v.ImagemNoEditor(b.antes, b.depois, 600, a.proporcao)]
+    juntas = [a, v.ImagemNoEditor(a.antes, a.depois, 600, b.proporcao)]
+
+    def partes(imagens):
+        return [x.parte for x in comparar(d, certo, imagens)]
+
+    assert partes([a, b]) == []
+    assert partes([a]) == ["imagens (quantidade)"]
+    assert partes(juntas) == ["imagem 2 (fora do lugar)"]
+    assert all("parece ser outra" in x for x in partes(trocadas)) and len(partes(trocadas)) == 2
+    assert partes(no_editor(d, largura=800)) == ["imagem 1 (largura)", "imagem 2 (largura)"]
+
+
+def test_captura_das_imagens():
+    um = [{"antes": "x", "depois": "y", "largura": 600, "proporcao": 2}]
+    assert v.ler_imagens(json.dumps(um)) == v.ler_imagens(json.dumps(json.dumps(um))) == [v.ImagemNoEditor("x", "y", 600, 2.0)]
+    for ruim in ("", "{}x", '[{"antes": "x"}]', "[1]"):
+        with pytest.raises(v.MinutaInvalida):
+            v.ler_imagens(ruim)
+
+
+def test_preparar_grava_as_imagens(tmp_path, capsys):
+    spec = importlib.util.spec_from_file_location("script_minuta", RAIZ / "scripts" / "minuta.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    corpo = corpo_despacho(p("1. Veja:"), p(extra=desenho("r1")), p(extra=desenho("r9")))
+    minuta, pasta = docx(tmp_path, corpo, midia={"r1": png(8, 4)}), tmp_path / "saida"
+    pasta.mkdir()
+    (pasta / "imagem-07.png").write_bytes(b"de outro processo")
+    alvo = ["--processo", CURTO, "--relator", RELATORA, "--tipo", "despacho"]
+    assert script.main(["preparar", str(minuta), *alvo], pasta) == 0
+    saida = capsys.readouterr().out
+    assert "[[IMAGEM 1]] = imagem-01.png" in saida and "PERGUNTE: a imagem 2" in saida
+    assert [a.name for a in pasta.glob("imagem-*")] == ["imagem-01.png"]
+    assert (pasta / "imagem-01.png").read_bytes() == png(8, 4)

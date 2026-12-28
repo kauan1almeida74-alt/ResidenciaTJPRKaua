@@ -13,16 +13,24 @@ LGPD: nada aqui grava log. As mensagens de erro não trazem conteúdo da minuta.
 from __future__ import annotations
 
 import html
+import json
 import re
+import struct
 import unicodedata
 import zipfile
 from dataclasses import dataclass, replace
+from itertools import count
 from pathlib import Path
 from xml.etree import ElementTree
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_V = "{urn:schemas-microsoft-com:vml}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 IMAGEM = "[[IMAGEM]]"
+LARGURA_IMAGEM = 600  # pixels, no editor do Projudi
+LIMITE_IMAGEM = 20_000_000
 MARCADORES = (
     "XXX INICIO EMENTA XXX",
     "XXX FIM EMENTA XXX",
@@ -53,6 +61,16 @@ class Trecho:
 
 
 @dataclass(frozen=True)
+class Figura:
+    """Imagem da minuta. Com `motivo`, não dá para copiar igual: o usuário insere à mão."""
+
+    dados: bytes = b""
+    extensao: str = ""
+    proporcao: float = 0.0  # largura dividida pela altura
+    motivo: str = ""
+
+
+@dataclass(frozen=True)
 class Paragrafo:
     """`IMAGEM` marca no texto o lugar de cada imagem; "\\n" é quebra de linha dentro do parágrafo."""
 
@@ -60,6 +78,7 @@ class Paragrafo:
     recuo: int = 0
     realce: bool = False  # tem cor ou realce, que se perde ao colar
     comentario: bool = False
+    figuras: tuple[Figura, ...] = ()  # uma para cada `IMAGEM` do texto
 
     @property
     def texto(self) -> str:
@@ -307,7 +326,66 @@ def _filhos(no: ElementTree.Element, alvo: str):
             raise MinutaInvalida("A minuta tem um elemento do Word que não sei copiar sem risco. Insira à mão.")
 
 
-def _texto_do_trecho(no: ElementTree.Element) -> str:
+def _formato(dados: bytes) -> tuple[str, float]:
+    """Extensão e proporção pelo conteúdo do arquivo. ("", 0) = formato não aceito."""
+    if dados[:8] == b"\x89PNG\r\n\x1a\n" and len(dados) >= 24:
+        largura, altura = struct.unpack(">II", dados[16:24])
+        return "png", largura / altura if altura else 0.0
+    if dados[:6] in (b"GIF87a", b"GIF89a") and len(dados) >= 10:
+        largura, altura = struct.unpack("<HH", dados[6:10])
+        return "gif", largura / altura if altura else 0.0
+    if dados[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 <= len(dados) and dados[i] == 0xFF:
+            tipo, tamanho = dados[i + 1], int.from_bytes(dados[i + 2 : i + 4], "big")
+            if 0xC0 <= tipo <= 0xCF and tipo not in (0xC4, 0xC8, 0xCC):
+                altura, largura = struct.unpack(">HH", dados[i + 5 : i + 9])
+                return "jpg", largura / altura if altura else 0.0
+            if tamanho < 2:
+                break
+            i += 2 + tamanho
+    return "", 0.0
+
+
+class _Midia:
+    """Imagens guardadas dentro do .docx, pelo identificador que o texto usa."""
+
+    def __init__(self, pacote: zipfile.ZipFile):
+        self._dados: dict[str, bytes] = {}
+        relacoes = _xml(pacote, "word/_rels/document.xml.rels")
+        for rel in relacoes if relacoes is not None else ():
+            if not rel.get("Type", "").endswith("/image") or rel.get("TargetMode") == "External":
+                continue
+            alvo = rel.get("Target", "")
+            nome = alvo.lstrip("/") if alvo.startswith("/") else f"word/{alvo}"
+            try:
+                if pacote.getinfo(nome).file_size <= LIMITE_IMAGEM:
+                    self._dados[rel.get("Id", "")] = pacote.read(nome)
+            except KeyError:
+                continue
+
+    def figura(self, no: ElementTree.Element) -> Figura:
+        blips = list(no.iter(_A + "blip"))
+        antigas = list(no.iter(_V + "imagedata"))
+        if len(blips) + len(antigas) != 1:
+            return Figura(motivo="é forma, gráfico ou grupo de imagens")
+        dados = self._dados.get(blips[0].get(_R + "embed", "") if blips else antigas[0].get(_R + "id", ""))
+        if dados is None:
+            return Figura(motivo="não está guardada no arquivo ou é grande demais")
+        cortes = [x for corte in no.iter(_A + "srcRect") for x in corte.attrib.values()]
+        cortes += [x for nome, x in (antigas[0].attrib.items() if antigas else ()) if nome.startswith("crop")]
+        if any(x not in ("0", "0f") for x in cortes):
+            return Figura(motivo="foi recortada no Word, e o arquivo traz a parte cortada")
+        for giro in no.iter(_A + "xfrm"):
+            if giro.get("rot", "0") != "0" or giro.get("flipH", "0") not in ("0", "false") or giro.get("flipV", "0") not in ("0", "false"):
+                return Figura(motivo="foi girada ou espelhada no Word")
+        extensao, proporcao = _formato(dados)
+        if not proporcao:
+            return Figura(motivo="está em formato que o Projudi pode não aceitar")
+        return Figura(dados, extensao, proporcao)
+
+
+def _texto_do_trecho(no: ElementTree.Element, midia: _Midia, figuras: list[Figura]) -> str:
     partes = []
     for filho in no:
         if filho.tag == _W + "t":
@@ -320,24 +398,27 @@ def _texto_do_trecho(no: ElementTree.Element) -> str:
             partes.append("-")
         elif filho.tag in (_W + "drawing", _W + "pict"):
             partes.append(IMAGEM)
+            figuras.append(midia.figura(filho))
         elif filho.tag == _MC + "AlternateContent":
             escolha = filho.find(_MC + "Choice")
             dentro = list(escolha) if escolha is not None else []
             if len(dentro) != 1 or dentro[0].tag != _W + "drawing":
                 raise MinutaInvalida("A minuta tem símbolo ou forma especial do Word. Insira à mão.")
             partes.append(IMAGEM)
+            figuras.append(midia.figura(dentro[0]))
         elif filho.tag not in _NEUTROS:
             raise MinutaInvalida("A minuta tem um elemento do Word que não sei copiar sem risco. Insira à mão.")
     return "".join(partes)
 
 
-def _paragrafo(no: ElementTree.Element, estilos: _Estilos, numeracao: _Numeracao) -> Paragrafo:
+def _paragrafo(no: ElementTree.Element, estilos: _Estilos, numeracao: _Numeracao, midia: _Midia) -> Paragrafo:
     props = no.find(_W + "pPr")
     estilo = _valor(props, "pStyle") or estilos.padrao
     trechos: list[Trecho] = []
+    figuras: list[Figura] = []
     realce = False
     for trecho in _filhos(no, "r"):
-        texto = _INVISIVEIS.sub("", _texto_do_trecho(trecho))
+        texto = _INVISIVEIS.sub("", _texto_do_trecho(trecho, midia, figuras))
         if not texto:
             continue
         rpr = trecho.find(_W + "rPr")
@@ -383,7 +464,7 @@ def _paragrafo(no: ElementTree.Element, estilos: _Estilos, numeracao: _Numeracao
         trechos[:0] = [Trecho(rotulo, negrito=estilos.ligado("b", estilo) if negrito is None else negrito), Trecho(" ")]
     recuo = 0 if numerado else estilos.medida(props, estilo, "left", "start") - estilos.medida(props, estilo, "hanging")
     comentario = next(no.iter(_W + "commentReference"), None) is not None
-    return Paragrafo(tuple(trechos), recuo, realce, comentario)
+    return Paragrafo(tuple(trechos), recuo, realce, comentario, tuple(figuras))
 
 
 def ler_docx(caminho: Path) -> list[Paragrafo]:
@@ -392,6 +473,7 @@ def ler_docx(caminho: Path) -> list[Paragrafo]:
             documento = _xml(pacote, "word/document.xml")
             estilos = _Estilos(_xml(pacote, "word/styles.xml"))
             numeracao = _Numeracao(_xml(pacote, "word/numbering.xml"))
+            midia = _Midia(pacote)
     except (OSError, zipfile.BadZipFile, ElementTree.ParseError) as erro:
         raise MinutaInvalida("Não foi possível ler o arquivo Word.") from erro
     if documento is None:
@@ -400,7 +482,7 @@ def ler_docx(caminho: Path) -> list[Paragrafo]:
     if corpo is None:
         raise MinutaInvalida("O arquivo não é um documento do Word.")
     _recusar_o_que_mudaria_o_texto(corpo)
-    return [_paragrafo(no, estilos, numeracao) for no in _filhos(corpo, "p")]
+    return [_paragrafo(no, estilos, numeracao, midia) for no in _filhos(corpo, "p")]
 
 
 # --- partes do voto ---
@@ -483,9 +565,13 @@ def e_citacao(paragrafo: Paragrafo) -> bool:
     return paragrafo.recuo >= RECUO_CITACAO
 
 
-def para_html(paragrafos: tuple[Paragrafo, ...], citacoes: bool = True) -> str:
-    """HTML simples. `data-papel` diz onde aplicar o estilo "Citação" (nunca na ementa: `citacoes=False`)."""
+def para_html(paragrafos: tuple[Paragrafo, ...], citacoes: bool = True, primeira_imagem: int = 1) -> str:
+    """HTML simples. `data-papel` diz onde aplicar o estilo "Citação" (nunca na ementa: `citacoes=False`).
+
+    O lugar de cada imagem vira "[[IMAGEM 1]]", "[[IMAGEM 2]]", na ordem da minuta.
+    """
     linhas = []
+    numero = count(primeira_imagem)
     for p in paragrafos:
         corpo = ""
         for t in p.trechos:
@@ -497,6 +583,7 @@ def para_html(paragrafos: tuple[Paragrafo, ...], citacoes: bool = True) -> str:
             # Espaço das pontas fica fora do negrito: dentro dele, a prévia do Projudi mostrou "1.Texto".
             antes, depois = (t.texto.split(miolo, 1)) if miolo else (t.texto, "")
             corpo += antes.replace("\n", "<br>") + pedaco + depois.replace("\n", "<br>")
+        corpo = re.sub(re.escape(IMAGEM), lambda _: f"[[IMAGEM {next(numero)}]]", corpo)
         papel = "citacao" if citacoes and e_citacao(p) else "texto"
         linhas.append(f'<p data-papel="{papel}">{corpo.strip()}</p>')
     # Só ASCII (acento vira entidade): o Set-Clipboard -AsHtml do PowerShell 5.1 estraga acento em UTF-8.
@@ -512,6 +599,49 @@ class Diferenca:
     linha: int  # linha com texto, contada a partir de 1 dentro da parte
     esperado: str
     achado: str
+
+
+@dataclass(frozen=True)
+class ImagemNoEditor:
+    antes: str  # texto do editor antes e depois da imagem
+    depois: str
+    largura: int
+    proporcao: float
+
+
+def ler_imagens(texto: str) -> list[ImagemNoEditor]:
+    """Lê a captura das imagens do editor (JSON), já sem o brasão do cabeçalho."""
+    try:
+        dados = json.loads(texto)
+        dados = json.loads(dados) if isinstance(dados, str) else dados
+        return [ImagemNoEditor(str(d["antes"]), str(d["depois"]), int(d["largura"]), float(d["proporcao"])) for d in dados]
+    except (ValueError, TypeError, KeyError) as erro:
+        raise MinutaInvalida("A captura das imagens do editor não está como o esperado.") from erro
+
+
+def _junto(texto: str) -> str:
+    return "".join(limpar(texto).split())
+
+
+def _conferir_imagens(voto: Voto | Decisao, achadas: list[ImagemNoEditor]) -> list[Diferenca]:
+    """Quantidade, lugar (texto vizinho), proporção e largura de cada imagem, na ordem."""
+    if len(achadas) != voto.imagens:
+        return [Diferenca("imagens (quantidade)", 1, str(voto.imagens), str(len(achadas)))]
+    diferencas, i = [], 0
+    for parte in voto.partes().values():
+        figuras = [f for p in parte for f in p.figuras]
+        pedacos = [_junto(x) for x in "\n".join(p.texto for p in parte).split(IMAGEM)]
+        for k, figura in enumerate(figuras):
+            antes, depois = "".join(pedacos[: k + 1])[-40:], "".join(pedacos[k + 1 :])[:40]
+            achada = achadas[i]
+            i += 1
+            if not (_junto(achada.antes).endswith(antes) and _junto(achada.depois).startswith(depois)):
+                diferencas.append(Diferenca(f"imagem {i} (fora do lugar)", 1, "", ""))
+            if figura.proporcao and abs(achada.proporcao / figura.proporcao - 1) > 0.03:
+                diferencas.append(Diferenca(f"imagem {i} (parece ser outra: proporção diferente)", 1, "", ""))
+            if achada.largura != LARGURA_IMAGEM:
+                diferencas.append(Diferenca(f"imagem {i} (largura)", 1, str(LARGURA_IMAGEM), str(achada.largura)))
+    return diferencas
 
 
 _RESERVADO = re.compile(r"XXX RESERVADO SISTEMA - [A-Z ]+ XXX")
@@ -551,12 +681,12 @@ def _decisao_no_projudi(texto: str, modelo: str, relator: str) -> tuple[Decisao,
 
 
 def comparar(
-    voto: Voto | Decisao, texto_do_projudi: str, processo: str, imagens: int, relator: str, modelo: str = ""
+    voto: Voto | Decisao, texto_do_projudi: str, processo: str, imagens: list[ImagemNoEditor], relator: str, modelo: str = ""
 ) -> list[Diferenca]:
     """Compara linha a linha. Só ignora linhas vazias, espaços repetidos e caracteres invisíveis.
 
-    Confere também o número do processo no cabeçalho, a assinatura no fim e a quantidade de imagens
-    inseridas no texto. Na monocrática e no despacho, `modelo` é o texto do editor antes de colar.
+    Confere também o número do processo no cabeçalho, a assinatura no fim e as imagens
+    inseridas no texto (quantidade, lugar, proporção e largura). Na monocrática e no despacho, `modelo` é o texto do editor antes de colar.
     """
     topo_certo = True
     if isinstance(voto, Decisao):
@@ -580,9 +710,7 @@ def comparar(
                 break
     if not fim_certo:
         diferencas.append(Diferenca("fim (assinatura ou texto a mais)", 1, "", ""))
-    if imagens != voto.imagens:
-        diferencas.append(Diferenca("imagens", 1, str(voto.imagens), str(imagens)))
-    return diferencas
+    return diferencas + _conferir_imagens(voto, imagens)
 
 
 def _igual(curto: str, achado: tuple[str, str, str, str]) -> bool:
