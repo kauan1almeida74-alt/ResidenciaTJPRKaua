@@ -3,6 +3,7 @@ import { abrirRotina, avisarUsuario, buscarDados, estadoRotina, MSG_SEM_SERVIDOR
 import { Atalhos } from "./componentes/Atalhos";
 import { Cabecalho, type Saude } from "./componentes/Cabecalho";
 import { FuturasAutomacoes } from "./componentes/FuturasAutomacoes";
+import { InsercaoMinutas } from "./componentes/InsercaoMinutas";
 import { Rotina } from "./componentes/Rotina";
 import { SeletorMonitores } from "./componentes/SeletorMonitores";
 import { descricao } from "./descricoes";
@@ -207,7 +208,10 @@ export function App() {
         {!dados && !erro && <p className="vazio">Carregando…</p>}
         {dados && (
           <div className="conteudo__colunas">
-            <Atalhos atalhos={dados.atalhos} monitores={monitores} aoAbrir={abrirAtalho} />
+            <div className="conteudo__principal">
+              <Atalhos atalhos={dados.atalhos} monitores={monitores} aoAbrir={abrirAtalho} />
+              <InsercaoMinutas />
+            </div>
             <Rotina
               etapas={dados.etapas}
               painel={painel}

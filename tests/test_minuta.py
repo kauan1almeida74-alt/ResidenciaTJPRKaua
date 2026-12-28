@@ -1,4 +1,4 @@
-"""Minuta de voto: leitura do .docx, partes e conferência. Só dados fictícios, montados aqui."""
+"""Minuta (voto, monocrática e despacho): leitura do .docx, partes e conferência. Só dados fictícios, montados aqui."""
 import importlib.util
 import html
 import zipfile
@@ -6,7 +6,7 @@ import zipfile
 import pytest
 
 from core.config import RAIZ
-from domains import voto as v
+from domains import minuta as v
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 # Montado em pedaços: o bloqueio do commit recusa número no formato do CNJ, mesmo fictício.
@@ -42,10 +42,12 @@ def corpo_padrao(resultado="Embargos de Declaração acolhidos em parte.", funda
     ]
 
 
-def docx(tmp_path, corpo, estilos=None):
+def docx(tmp_path, corpo, estilos=None, numeracao=None):
     caminho = tmp_path / "minuta.docx"
     with zipfile.ZipFile(caminho, "w") as z:
         z.writestr("word/document.xml", f'<w:document xmlns:w="{W}"><w:body>{"".join(corpo)}</w:body></w:document>')
+        if numeracao:
+            z.writestr("word/numbering.xml", f'<w:numbering xmlns:w="{W}">{numeracao}</w:numbering>')
         if estilos:
             z.writestr("word/styles.xml", f'<w:styles xmlns:w="{W}">{estilos}</w:styles>')
     return caminho
@@ -76,7 +78,7 @@ def test_separa_partes_e_citacao(tmp_path):
 
 def test_html_mantem_negrito_italico_e_escapa(tmp_path):
     voto = ler(tmp_path)
-    assert v.para_html(voto.relatorio) == '<p data-papel="texto"><strong>1. </strong>Relat&#243;rio &lt;fict&#237;cio&gt;.</p>'
+    assert v.para_html(voto.relatorio) == '<p data-papel="texto"><strong>1.</strong> Relat&#243;rio &lt;fict&#237;cio&gt;.</p>'
     assert '<p data-papel="citacao"><em>Trecho citado.</em></p>' in v.para_html(voto.fundamentacao)
 
 
@@ -236,11 +238,11 @@ def test_dois_resultados_em_linhas_diferentes(tmp_path, anterior):
 
 
 def test_linha_de_comando(tmp_path, capsys):
-    spec = importlib.util.spec_from_file_location("script_voto", RAIZ / "scripts" / "voto.py")
+    spec = importlib.util.spec_from_file_location("script_minuta", RAIZ / "scripts" / "minuta.py")
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     minuta, pasta = docx(tmp_path, corpo_padrao()), tmp_path / "saida"
-    alvo = ["--processo", CURTO]
+    alvo = ["--tipo", "voto", "--processo", CURTO]
     assert script.main(["preparar", str(minuta), *alvo], pasta) == 0
     assert {a.stem for a in pasta.glob("*.html")} == {"ementa", "vistos", "relatorio", "fundamentacao"}
     assert "MATÉRIA FICTÍCIA" in html.unescape((pasta / "ementa.html").read_text(encoding="ascii"))
@@ -253,6 +255,119 @@ def test_linha_de_comando(tmp_path, capsys):
     texto.write_text(certo.replace("EMBARGOS DE TESTE", "MBARGOS DE TESTE"), encoding="utf-8")
     assert script.main(conferir, pasta) == 1
     assert "DIFERENTE em ementa" in capsys.readouterr().out
-    assert script.main(["preparar", str(minuta), "--processo", "9-99.2026"], pasta) == 1
+    assert script.main(["preparar", str(minuta), "--tipo", "voto", "--processo", "9-99.2026"], pasta) == 1
     assert not list(pasta.glob("*.html"))  # falhou: não deixa texto para colar
     assert script.main(["limpar"], pasta) == 0 and not list(pasta.iterdir())
+
+
+# --- decisão monocrática e despacho ---
+
+NUM = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr>'
+
+
+def lista(formato="decimal", texto="%1.", extra=""):
+    return (
+        f'<w:abstractNum w:abstractNumId="4"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="{formato}"/>'
+        f'<w:lvlText w:val="{texto}"/><w:rPr><w:b/></w:rPr></w:lvl></w:abstractNum>'
+        f'<w:num w:numId="7"><w:abstractNumId w:val="4"/>{extra}</w:num>'
+    )
+
+
+ASSINATURA = [p(), p("(Documento datado e assinado digitalmente)"), p(), p("Fulana F. Tal"), p("Desembargadora")]
+
+
+def corpo_despacho(*itens):
+    return [p(f"Apelação fictícia nº {CNJ} Ap"), p(), *itens, *ASSINATURA]
+
+
+def despacho(tmp_path, *itens, numeracao=None):
+    itens = itens or (p("1. Retifique-se a autuação fictícia."), p(), p("2. Intimem-se."))
+    return v.separar_decisao(v.ler_docx(docx(tmp_path, corpo_despacho(*itens), numeracao=numeracao)))
+
+
+def editor(decisao, fim=("Curitiba, 28 de dezembro de 2026.", "Fulana F. Tal", "Desembargadora")):
+    return "\n".join([f"Autos nº. {CNJ}", f"Recurso:\t{CNJ} Ap", "Parte Fictícia Ltda.", "", *(x.texto for x in decisao.corpo), "", *fim])
+
+
+def test_decisao_vai_do_item_1_ate_antes_da_assinatura(tmp_path):
+    d = despacho(tmp_path)
+    assert [x.texto for x in d.corpo] == ["1. Retifique-se a autuação fictícia.", "2. Intimem-se."]
+    assert (len(d.antes), len(d.depois)) == (1, 3)
+    assert comparar(d, editor(d)) == []
+
+
+def test_decisao_sem_assinatura_ou_com_data(tmp_path):
+    titulo, item = p(f"Agravo fictício nº {CNJ} AI"), p("1. Não conheço do recurso fictício.")
+    for fim in ([], [p("Curitiba, 1º de março de 2026."), p("Fulana F. Tal"), p("Desembargadora")]):
+        d = v.separar_decisao(v.ler_docx(docx(tmp_path, [titulo, item, *fim])))
+        assert [x.texto for x in d.corpo] == ["1. Não conheço do recurso fictício."]
+
+
+def test_numeracao_automatica_simples_vira_texto(tmp_path):
+    d = despacho(tmp_path, p("Primeiro item.", NUM), p(), p("Segundo item.", NUM), numeracao=lista())
+    assert [x.texto for x in d.corpo] == ["1. Primeiro item.", "2. Segundo item."]
+    assert '<p data-papel="texto"><strong>1.</strong> Primeiro item.</p>' in v.para_html(d.corpo)
+
+
+@pytest.mark.parametrize(("itens", "numeracao"), [
+    ([p("a", NUM)], lista("lowerLetter")),
+    ([p("a", NUM)], lista(texto="%1)")),
+    ([p("a", NUM)], lista(extra='<w:lvlOverride w:ilvl="0"/>')),
+    ([p("a", NUM), p("", NUM)], lista()),  # o Word mostra um número nessa linha vazia
+    ([p("a", NUM), p("b", NUM.replace('ilvl w:val="0"', 'ilvl w:val="1"'))], lista()),
+    ([p("a", NUM), p("b", NUM.replace('"7"', '"8"'))], lista()),
+    ([p("a", NUM)], None),
+    ([p("Sem item numerado.")], None),
+    ([p("1. Texto."), p("XXX INICIO EMENTA XXX")], None),
+    ([p("1. Um."), *ASSINATURA, p("1. Outro.")], None),
+])
+def test_decisao_para_na_duvida(tmp_path, itens, numeracao):
+    with pytest.raises(v.MinutaInvalida):
+        despacho(tmp_path, *itens, numeracao=numeracao)
+
+
+def test_decisao_aponta_diferencas(tmp_path):
+    d = despacho(tmp_path)
+    certo = editor(d)
+
+    def partes(texto, imagens=0):
+        return [x.parte.split()[0] for x in comparar(d, texto, imagens)]
+
+    assert partes(certo.replace("Retifique", "etifique")) == ["texto"]
+    assert partes(certo.replace("2. Intimem-se.", "2. Intimem-se.\nSobra antiga.")) == ["texto"]
+    assert partes(certo.replace("0001234", "0009999")) == ["cabeçalho"]
+    assert partes(certo.replace("Fulana F. Tal", "Desembargadora Fulana F. Tal")) == ["fim"]  # modelo sem ajuste
+    assert partes(certo.replace("\nDesembargadora", "\nMagistrada")) == ["fim"]
+    assert partes(certo + "\nSobra.") == ["fim"]
+    assert partes(certo, 1) == ["imagens"]
+    for ruim in (certo + "\nXXXXXXXXXX INSIRA O TEXTO AQUI XXXXXXXXXX", certo.replace("Curitiba", "Londrina")):
+        with pytest.raises(v.MinutaInvalida):
+            comparar(d, ruim)
+
+
+@pytest.mark.parametrize(("texto", "codigo"), [
+    ("1. Intime-se para recolher o preparo em dobro.", 11010),
+    ("1. Voltem para a análise do pedido de efeito suspensivo.", 11010),
+    ("1. Converto o julgamento em diligência.", None),
+    ("1. Determino o sobrestamento do recurso.", None),
+    ("1. Suspendo o processo.", None),
+])
+def test_movimento_do_despacho(tmp_path, texto, codigo):
+    sugestao = v.sugerir_movimento_despacho(despacho(tmp_path, p(texto)))
+    assert (sugestao[0] if sugestao else None) == codigo
+
+
+def test_linha_de_comando_da_decisao(tmp_path, capsys):
+    spec = importlib.util.spec_from_file_location("script_minuta", RAIZ / "scripts" / "minuta.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    minuta, pasta = docx(tmp_path, corpo_despacho(p("1. Intimem-se."))), tmp_path / "saida"
+    alvo = ["--processo", CURTO, "--tipo"]
+    assert script.main(["preparar", str(minuta), *alvo, "despacho"], pasta) == 0
+    assert "11010" in capsys.readouterr().out and [a.name for a in pasta.iterdir()] == ["texto.html"]
+    assert script.main(["preparar", str(minuta), *alvo, "monocratica"], pasta) == 0
+    assert "movimento sugerido: nenhum" in capsys.readouterr().out
+    assert script.main(["preparar", str(minuta), *alvo, "voto"], pasta) == 1
+    texto = pasta / "projudi.txt"
+    texto.write_text(editor(v.separar_decisao(v.ler_docx(minuta))), encoding="utf-8")
+    assert script.main(["conferir", str(minuta), str(texto), *alvo, "despacho", "--imagens", "0", "--relator", "Fulana F. Tal"], pasta) == 0

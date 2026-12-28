@@ -63,7 +63,8 @@ describe("painel", () => {
     expect(screen.getByText("02")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Rotina de abertura" })).toBeTruthy();
     expect(screen.getByText("1. Login fictício")).toBeTruthy();
-    expect(screen.getAllByText("Espaço reservado para uma nova automação")).toHaveLength(3);
+    expect(screen.getAllByText("Espaço reservado para uma nova automação")).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Inserção minutas Projudi" })).toBeTruthy();
     await waitFor(() => expect(screen.getByText("Servidor local: 127.0.0.1")).toBeTruthy());
   });
 
