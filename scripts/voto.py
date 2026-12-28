@@ -1,0 +1,120 @@
+"""Prepara a minuta do voto e confere o que ficou no Projudi. Só lê e grava em `saidas/` (fora do Git).
+
+    .venv\\Scripts\\python.exe scripts/voto.py preparar saidas/voto/minuta.docx --processo <número curto>
+    .venv\\Scripts\\python.exe scripts/voto.py conferir saidas/voto/minuta.docx saidas/voto/projudi.txt --processo <número curto> --imagens 0
+    .venv\\Scripts\\python.exe scripts/voto.py numero <curto> <completo>
+    .venv\\Scripts\\python.exe scripts/voto.py limpar
+
+Saída 0 = certo; 1 = pare e avise o usuário.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+
+from domains import voto as v  # noqa: E402
+
+PASTA = RAIZ / "saidas" / "voto"
+
+
+def _ler(minuta: Path, processo: str) -> v.Voto:
+    voto = v.dividir(v.ler_docx(minuta))
+    if not v.cita_so_o_processo(processo, voto.antes + voto.vistos):
+        raise v.MinutaInvalida("O número no título ou no \"Vistos\" da minuta não é só o do processo informado.")
+    return voto
+
+
+def _preparar(minuta: Path, processo: str, pasta: Path) -> int:
+    pasta.mkdir(parents=True, exist_ok=True)
+    for velho in [*pasta.glob("*.html"), *pasta.glob("*.txt")]:  # nunca sobra texto do processo anterior
+        velho.unlink()
+    voto = _ler(minuta, processo)
+    for nome, parte in voto.partes().items():
+        citacoes = nome in ("relatorio", "fundamentacao")
+        (pasta / f"{nome}.html").write_text(v.para_html(parte, citacoes), encoding="ascii")
+        print(f"{nome}: {len(parte)} parágrafo(s), {sum(map(v.e_citacao, parte)) if citacoes else 0} citação(ões)")
+    print(f"imagens: {voto.imagens}")
+    todos = [p for parte in voto.partes().values() for p in parte]
+    if voto.depois:
+        print(f"PERGUNTE: há {len(voto.depois)} parágrafo(s) depois de FIM FUNDAMENTACAO, que não serão colados.")
+    if any(p.realce for p in todos):
+        print("PERGUNTE: há texto colorido ou realçado, e a cor não vai para o Projudi.")
+    if any(p.comentario for p in todos):
+        print("PERGUNTE: há comentário do Word na minuta.")
+    movimento = v.sugerir_movimento(voto)
+    print("movimento sugerido:", f"{movimento[0]} - {movimento[1]}" if movimento else "nenhum; procure e pergunte ao usuário")
+    return 0
+
+
+def _em_volta(a: str, b: str, margem: int) -> tuple[str, str]:
+    i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return a[max(0, i - margem) : i + margem], b[max(0, i - margem) : i + margem]
+
+
+def _conferir(minuta: Path, texto: Path, processo: str, imagens: int, pasta: Path) -> int:
+    conteudo = texto.read_text(encoding="utf-8-sig")
+    texto.unlink()  # cada conferência exige uma captura nova
+    diferencas = v.comparar(_ler(minuta, processo), conteudo, processo, imagens)
+    if not diferencas:
+        print("IGUAL: texto, processo, assinatura e quantidade de imagens conferem com a minuta.")
+        return 0
+    detalhe = []
+    for d in diferencas:
+        a, b = _em_volta(d.esperado, d.achado, 8)
+        print(f"DIFERENTE em {d.parte}, linha {d.linha}: Word [{a}] Projudi [{b}]")
+        detalhe.append(f"{d.parte}, linha {d.linha}\nWord:    {d.esperado}\nProjudi: {d.achado}\n")
+    (pasta / "diferencas.txt").write_text("\n".join(detalhe), encoding="utf-8")
+    print("Linhas inteiras em saidas/voto/diferencas.txt.")
+    return 1
+
+
+def _limpar(pasta: Path) -> int:
+    apagados = 0
+    if pasta.is_dir():
+        for arquivo in pasta.iterdir():
+            if arquivo.is_file():
+                arquivo.unlink()
+                apagados += 1
+    print(f"{apagados} arquivo(s) temporário(s) apagado(s).")
+    return 0
+
+
+def main(argumentos: list[str] | None = None, pasta: Path = PASTA) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    leitor = argparse.ArgumentParser(description="Minuta de voto: preparar e conferir.")
+    acoes = leitor.add_subparsers(dest="acao", required=True)
+    preparar = acoes.add_parser("preparar")
+    preparar.add_argument("minuta", type=Path)
+    conferir = acoes.add_parser("conferir")
+    conferir.add_argument("minuta", type=Path)
+    conferir.add_argument("texto", type=Path)
+    conferir.add_argument("--imagens", type=int, required=True)
+    for acao in (preparar, conferir):
+        acao.add_argument("--processo", required=True)
+    numero = acoes.add_parser("numero")
+    numero.add_argument("curto")
+    numero.add_argument("completo")
+    acoes.add_parser("limpar")
+    a = leitor.parse_args(argumentos)
+    try:
+        if a.acao == "preparar":
+            return _preparar(a.minuta, a.processo, pasta)
+        if a.acao == "conferir":
+            return _conferir(a.minuta, a.texto, a.processo, a.imagens, pasta)
+        if a.acao == "limpar":
+            return _limpar(pasta)
+        certo = v.mesmo_processo(a.curto, a.completo)
+        print("MESMO PROCESSO" if certo else "PROCESSO DIFERENTE")
+        return 0 if certo else 1
+    except (v.MinutaInvalida, OSError, UnicodeDecodeError) as erro:
+        print(f"PARE: {erro if isinstance(erro, v.MinutaInvalida) else 'não foi possível ler ou gravar o arquivo.'}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
