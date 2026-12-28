@@ -3,8 +3,8 @@
   "enabledMcpjsonServers": ["playwright"],
   "permissions": {
     "deny": [
-      "mcp__playwright__browser_run_code_unsafe",
-      "mcp__playwright__browser_file_upload"
+      "mcp__playwright__browser_run_code_unsafe"
+      
     ]
   }
 }
