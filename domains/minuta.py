@@ -657,7 +657,8 @@ def para_html(paragrafos: tuple[Paragrafo, ...], citacoes: bool = True, primeira
         papel = "citacao" if citacoes and e_citacao(p) else "texto"
         linhas.append(f'<p data-papel="{papel}">{corpo.strip()}</p>')
     # Só ASCII (acento vira entidade): o Set-Clipboard -AsHtml do PowerShell 5.1 estraga acento em UTF-8.
-    return "\n".join(linhas).encode("ascii", "xmlcharrefreplace").decode("ascii")
+    # Sem quebra entre os parágrafos: ao colar, ela virava um parágrafo vazio no meio do texto.
+    return "".join(linhas).encode("ascii", "xmlcharrefreplace").decode("ascii")
 
 
 # --- conferência ---
